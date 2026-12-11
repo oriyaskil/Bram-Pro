@@ -1,6 +1,6 @@
 {
-  "name": "ניהול רג'קטים ופיקוח שטח - ברעם",
-  "short_name": "רג'קטים ברעם",
+  "name": "Baram-project",
+  "short_name": "Bar.pro",
   "description": "מערכת לניהול פרויקטים, פיקוח ותיעוד רג'קטים בשטח",
   "start_url": "./",
   "scope": "./",
