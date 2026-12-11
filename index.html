@@ -1840,33 +1840,71 @@
       }
     }
 
-    function switchProject(newProj) {
+  function switchProject(newProj) {
       if (!newProj) return;
       currentProject = newProj;
       selectedHouse = "הכל";
       selectedTopPlanHouse = "";
       initProjectDropdown();
 
-      showSplashLoader("טוען פרויקט " + newProj + "...");
+      const cacheKey = "baram_proj_cache_" + newProj;
+      let loadedFromCache = false;
 
+      // 1. טעינה מיידית מהזיכרון המקומי (0 שניות המתנה)
+      try {
+        const cachedRaw = localStorage.getItem(cacheKey);
+        if (cachedRaw) {
+          const cachedBundle = JSON.parse(cachedRaw);
+          allProjectTasks = cachedBundle.tasks || [];
+          projectsCache[currentProject] = allProjectTasks;
+          currentProjectDriveMap = cachedBundle.driveMap || {};
+
+          initHouseSelect();
+          populateContactsDropdown(cachedBundle.contacts || []);
+          renderTopQuickBar();
+          switchTab('rejects');
+          loadedFromCache = true;
+        }
+      } catch (e) {}
+
+      // הצגת מסך טעינה רק אם זו הפעם הראשונה שהפרויקט נפתח במכשיר
+      if (!loadedFromCache) {
+        showSplashLoader("טוען פרויקט " + newProj + "...");
+      }
+
+      // 2. רענון שקט ברקע מול השיטס
       google.script.run
         .withSuccessHandler(function(bundle) {
           hideSplashLoader();
+          if (!bundle) return;
+
+          try {
+            localStorage.setItem(cacheKey, JSON.stringify(bundle));
+          } catch (e) {}
+
+          // עדכון המסך רק אם המשתמש עדיין באותו פרויקט
+          if (currentProject !== newProj) return;
+
           allProjectTasks = bundle.tasks || [];
           projectsCache[currentProject] = allProjectTasks;
           currentProjectDriveMap = bundle.driveMap || {};
-          
+
           initHouseSelect();
           populateContactsDropdown(bundle.contacts || []);
           renderTopQuickBar();
-          switchTab('rejects');
+          if (!loadedFromCache) {
+            switchTab('rejects');
+          } else if (currentTab === 'rejects') {
+            render();
+          } else if (currentTab === 'dashboard') {
+            renderDashboard();
+          }
         })
         .withFailureHandler(function() {
           hideSplashLoader();
         })
-        .getProjectSwitchBundle(currentProject);
+        .getProjectSwitchBundle(newProj);
     }
-
     function forceRefreshData() {
       drivePlansFilesCache = {};
       if (currentProject) {
