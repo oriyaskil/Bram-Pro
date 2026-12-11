@@ -1,9 +1,9 @@
 {
-  "name": "BarAm Project",
-  "short_name": "Bar pro",
+  "name": "ניהול רג'קטים ופיקוח שטח - ברעם",
+  "short_name": "רג'קטים ברעם",
   "description": "מערכת לניהול פרויקטים, פיקוח ותיעוד רג'קטים בשטח",
-  "start_url": "/",
-  "scope": "/",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#0b0f19",
