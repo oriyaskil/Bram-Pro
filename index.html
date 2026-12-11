@@ -1843,6 +1843,7 @@
   function switchProject(newProj) {
       if (!newProj) return;
       currentProject = newProj;
+      history.pushState({ baramApp: true, project: newProj }, '', location.href);
       selectedHouse = "הכל";
       selectedTopPlanHouse = "";
       initProjectDropdown();
@@ -11383,6 +11384,44 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
       navigator.serviceWorker.register("./sw.js").catch(function(err) { console.log("SW registration failed:", err); });
     });
   }
+</script>
+  <script>
+  (function() {
+    // 1. יצירת "עוגן" בהיסטוריה בנגיעה הראשונה במסך (חובה באנדרואיד/Chrome)
+    document.addEventListener('click', function() {
+      if (!history.state || !history.state.baramApp) {
+        history.pushState({ baramApp: true }, '', location.href);
+      }
+    }, { once: true });
+
+    // 2. לכידת לחיצה על כפתור "חזור" בטלפון
+    window.addEventListener('popstate', function() {
+      // אם יש חלון קופץ (Modal) פתוח — סגור אותו והישאר באפליקציה
+      const openModal = document.querySelector('.modal:not(.hidden), [id*="Modal"]:not(.hidden), [id*="modal"]:not(.hidden)');
+      if (openModal && getComputedStyle(openModal).display !== 'none') {
+        openModal.classList.add('hidden');
+        openModal.style.display = 'none';
+        history.pushState({ baramApp: true }, '', location.href);
+        return;
+      }
+
+      // אם נמצאים בתוך פרויקט (ולא בלובי) — חזור ללובי
+      if (typeof currentProject !== 'undefined' && currentProject) {
+        // אם יש לך פונקציה ייעודית לחזרה ללובי, החלף את השורה הבאה בשמה (למשל showLobby())
+        if (typeof goToLobby === 'function') {
+          goToLobby();
+        } else if (typeof showLobby === 'function') {
+          showLobby();
+        } else if (typeof switchTab === 'function') {
+          switchTab('lobby');
+        }
+        history.pushState({ baramApp: true }, '', location.href);
+        return;
+      }
+
+      // אם כבר בלובי — לחיצה נוספת תצא מהאפליקציה כרגיל
+    });
+  })();
 </script>
 </body>
 </html>
