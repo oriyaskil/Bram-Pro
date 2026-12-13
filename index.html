@@ -1,13 +1,12 @@
 <!DOCTYPE html>
 <html lang="he" dir="rtl">
 <head>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
-  <link rel="manifest" href="./manifest.json">
-  <meta name="theme-color" content="#0b0f19">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Bar.pro">
-  <link rel="apple-touch-icon" href="./icon-192.png">
+<link rel="manifest" href="./manifest.json">
+<meta name="theme-color" content="#0b0f19">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Bar.pro">
+<link rel="apple-touch-icon" href="./icon-192.png">
 
 <script>
   // גשר אוטומטי מ-Netlify ל-Google Apps Script (doPost)
@@ -636,16 +635,16 @@
           </div>
         </div>
 
-<div class="pt-3 border-t grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <button type="button" onclick="generateLocalPdfReport(false, this)" class="w-full bg-slate-900 hover:bg-slate-800 text-amber-400 font-black py-4 rounded-2xl shadow-xl flex items-center justify-center gap-2 text-base transition active:scale-95 touch-btn">
-            <span>🖨️</span>
-            <span>הפק והדפס / שמור כ-PDF</span>
-          </button>
-          <button type="button" onclick="generateLocalPdfReport(true, this)" class="w-full bg-sky-500 hover:bg-sky-400 text-slate-950 font-black py-4 rounded-2xl shadow-xl flex items-center justify-center gap-2 text-base transition active:scale-95 touch-btn">
-            <span>📄</span>
-            <span>שלח דוח כ-PDF לוואטסאפ</span>
+        <div class="pt-3 border-t space-y-2.5">
+          <button type="button" onclick="generateLocalPdfReport()" class="w-full bg-slate-900 hover:bg-slate-800 text-amber-400 font-black py-4 rounded-2xl shadow-xl flex items-center justify-center gap-2 text-base transition active:scale-95 touch-btn">
+            <span>📥</span>
+            <span>הפק דוח רג'קטים והדפס / שמור כ-PDF</span>
           </button>
         </div>
+      </div>
+
+    </div>
+  </div>
 
   <!-- מסך הגדרות וניהול מלא -->
   <div id="adminFullPage" class="hidden min-h-screen bg-slate-100 pb-20">
@@ -3646,7 +3645,7 @@ function compressImageFile(file, callback) {
       }
     }
 
-function generateLocalPdfReport(sendToWhatsapp, btnEl) {
+    function generateLocalPdfReport() {
       const selectedHouses = Array.from(document.querySelectorAll('input[name="reportHouseCb"]:checked')).map(cb => cb.value.toUpperCase());
       const selectedSubjects = Array.from(document.querySelectorAll('input[name="reportSubjectCb"]:checked')).map(cb => cb.value);
 
@@ -3678,6 +3677,11 @@ function generateLocalPdfReport(sendToWhatsapp, btnEl) {
       reportTasks.sort((a, b) => String(a.house).localeCompare(String(b.house), 'he', { numeric: true }));
 
       const nowStr = new Date().toLocaleDateString('he-IL') + " " + new Date().toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
+      const win = window.open("", "_blank");
+      if (!win) {
+        alert("הדפדפן חסם את פתיחת חלון הדוח. אנא אשר חלונות קופצים (Pop-ups).");
+        return;
+      }
 
       let rowsHtml = "";
       for (let i = 0; i < reportTasks.length; i++) {
@@ -3689,19 +3693,19 @@ function generateLocalPdfReport(sendToWhatsapp, btnEl) {
             String(r.photoData).split(/\s*\|\s*/).forEach(function(u) {
               const cleanU = u.trim();
               if (cleanU) {
-                imgsArr.push('<img src="' + escapeHtml(cleanU) + '" referrerpolicy="no-referrer" style="width:' + imgDim + ';height:' + imgDim + ';object-fit:cover;border-radius:8px;border:1px solid #cbd5e1;">');
+                imgsArr.push('<img src="' + escapeHtml(cleanU) + '" style="width:' + imgDim + ';height:' + imgDim + ';object-fit:cover;border-radius:8px;border:1px solid #cbd5e1;">');
               }
             });
           }
           if (r.donePhotoData && String(r.donePhotoData).trim()) {
-            imgsArr.push('<div style="display:inline-flex;flex-direction:column;align-items:center;"><img src="' + escapeHtml(String(r.donePhotoData).trim()) + '" referrerpolicy="no-referrer" style="width:' + imgDim + ';height:' + imgDim + ';object-fit:cover;border-radius:8px;border:2px solid #10b981;"><small style="color:#059669;font-weight:900;font-size:10px;">ביצוע</small></div>');
+            imgsArr.push('<div style="display:inline-flex;flex-direction:column;align-items:center;"><img src="' + escapeHtml(String(r.donePhotoData).trim()) + '" style="width:' + imgDim + ';height:' + imgDim + ';object-fit:cover;border-radius:8px;border:2px solid #10b981;"><small style="color:#059669;font-weight:900;font-size:10px;">ביצוע</small></div>');
           }
           if (imgsArr.length > 0) {
             photosCellHtml = '<div style="display:flex;flex-wrap:wrap;gap:6px;justify-content:center;align-items:flex-start;">' + imgsArr.join('') + '</div>';
           }
         }
 
-        rowsHtml += '<tr style="break-inside:avoid;">' +
+        rowsHtml += '<tr>' +
           '<td style="font-weight:900; text-align:center;">' + escapeHtml(r.house) + '</td>' +
           '<td style="font-weight:700;">' + escapeHtml(r.subject) + '</td>' +
           '<td>' + escapeHtml(r.notes) + (r.postNotes ? '<br><small style="color:#4338ca;font-weight:700;">הערת פיקוח: ' + escapeHtml(r.postNotes) + '</small>' : '') + '</td>' +
@@ -3711,44 +3715,12 @@ function generateLocalPdfReport(sendToWhatsapp, btnEl) {
           '</tr>';
       }
 
-      const reportBodyHtml =
-        '<div dir="rtl" style="font-family:Heebo,Arial,sans-serif;color:#0f172a;">' +
-          '<style>.gen-tbl{width:100%;border-collapse:collapse;font-size:12px;} .gen-tbl th,.gen-tbl td{border:1px solid #cbd5e1;padding:8px;vertical-align:top;} .gen-tbl th{background:#f1f5f9;font-weight:900;}</style>' +
-          '<div style="display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #0f172a;margin-bottom:16px;background:#0f172a;color:#fff;padding:16px 24px;border-radius:14px;">' +
-            '<div>' +
-              '<h1 style="margin:0;font-size:20px;color:#fbbf24;">דוח רג\'קטים ופיקוח שטח • ' + escapeHtml(currentProject) + '</h1>' +
-              '<p style="margin:4px 0 0 0;font-size:12px;color:#cbd5e1;">הופק בתאריך: ' + nowStr + ' | סה"כ סעיפים בדוח: ' + reportTasks.length + '</p>' +
-            '</div>' +
-            '<img src="' + COMPANY_LOGO_URL + '" referrerpolicy="no-referrer" style="height:64px;object-fit:contain;">' +
-          '</div>' +
-          '<table class="gen-tbl"><thead><tr><th style="width:70px;">בית</th><th style="width:100px;">מקצוע</th><th>פירוט הליקוי והנחיות</th><th style="width:90px;">אחראי</th><th style="width:100px;">סטטוס</th>' + (includePhotos ? '<th style="width:110px;">תמונה</th>' : '') + '</tr></thead><tbody>' + rowsHtml + '</tbody></table>' +
-        '</div>';
-
-      // מצב שליחה ישירה כ-PDF לוואטסאפ
-      if (sendToWhatsapp) {
-        if (typeof window.shareHtmlAsPdfToWhatsapp === "function") {
-          const proj = (typeof currentProject !== "undefined" && currentProject) ? currentProject : "פרויקט";
-          const fileName = "דוח_רגקטים_" + proj;
-          window.shareHtmlAsPdfToWhatsapp(reportBodyHtml, fileName, "דוח רג'קטים - " + proj, btnEl);
-        } else {
-          alert("פונקציית השיתוף לוואטסאפ לא נמצאה.");
-        }
-        return;
-      }
-
-      // מצב הדפסה / שמירה רגיל בחלון חדש
-      const win = window.open("", "_blank");
-      if (!win) {
-        alert("הדפדפן חסם את פתיחת חלון הדוח. אנא אשר חלונות קופצים (Pop-ups).");
-        return;
-      }
-
       const docHtml = '<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="UTF-8"><title>דוח רג\'קטים - ' + escapeHtml(currentProject) + '</title>' +
         '<link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;700;900&display=swap" rel="stylesheet">' +
-        '<style>body{font-family:"Heebo",sans-serif;padding:20px;color:#0f172a;} @media print{.no-print{display:none;}}</style></head><body>' +
+        '<style>body{font-family:"Heebo",sans-serif;padding:20px;color:#0f172a;} .hdr{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #0f172a;padding-bottom:12px;margin-bottom:16px;background:#0f172a;color:#fff;padding:16px 24px;border-radius:14px;} table{width:100%;border-collapse:collapse;font-size:12px;} th,td{border:1px solid #cbd5e1;padding:8px;vertical-align:top;} th{background:#f1f5f9;font-weight:900;} @media print{.no-print{display:none;}}</style></head><body>' +
         '<div class="no-print" style="margin-bottom:14px;display:flex;gap:10px;"><button onclick="window.print()" style="background:#0f172a;color:#fbbf24;font-weight:900;padding:10px 20px;border-radius:10px;border:0;cursor:pointer;">🖨️ הדפס / שמור כ-PDF</button><button onclick="window.close()" style="background:#e2e8f0;padding:10px 18px;border-radius:10px;border:0;font-weight:700;cursor:pointer;">סגור חלון</button></div>' +
-        reportBodyHtml +
-        '</body></html>';
+        '<div class="hdr"><div><h1 style="margin:0;font-size:20px;color:#fbbf24;">דוח רג\'קטים ופיקוח שטח • ' + escapeHtml(currentProject) + '</h1><p style="margin:4px 0 0 0;font-size:12px;color:#cbd5e1;">הופק בתאריך: ' + nowStr + ' | סה"כ סעיפים בדוח: ' + reportTasks.length + '</p></div><img src="' + COMPANY_LOGO_URL + '" style="height:64px;object-fit:contain;"></div>' +
+        '<table><thead><tr><th style="width:70px;">בית</th><th style="width:100px;">מקצוע</th><th>פירוט הליקוי והנחיות</th><th style="width:90px;">אחראי</th><th style="width:100px;">סטטוס</th>' + (includePhotos ? '<th style="width:110px;">תמונה</th>' : '') + '</tr></thead><tbody>' + rowsHtml + '</tbody></table></body></html>';
 
       win.document.open();
       win.document.write(docHtml);
@@ -10903,90 +10875,11 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
       };
     }
 
- // פונקציה גלובלית להמרת HTML ל-PDF ושיתוף ישיר לוואטסאפ (משמשת גם את הדוח הכללי)
-    window.shareHtmlAsPdfToWhatsapp = async function(htmlContent, fileName, titleText, btnEl) {
-      if (typeof html2pdf === "undefined") {
-        alert("ספריית ה-PDF עדיין נטענת, נסה שוב בעוד רגע.");
-        return;
-      }
-      var origText = btnEl ? btnEl.innerHTML : "";
-      if (btnEl) {
-        btnEl.disabled = true;
-        btnEl.innerHTML = "⏳ מכין PDF...";
-      }
-
-      // יצירת מיכל זמני נסתר לרינדור ה-PDF
-      var wrap = document.createElement("div");
-      wrap.style.position = "fixed";
-      wrap.style.left = "-9999px";
-      wrap.style.top = "0";
-      wrap.style.width = "794px"; // רוחב A4 בפיקסלים
-      wrap.style.background = "#ffffff";
-      wrap.style.padding = "16px";
-      wrap.innerHTML = htmlContent;
-      document.body.appendChild(wrap);
-
-      try {
-        var safeName = String(fileName || "report.pdf").replace(/[\\/:*?"<>|]/g, "_") + ".pdf";
-        var pdfBlob = await html2pdf()
-          .set({
-            margin: 8,
-            filename: safeName,
-            image: { type: "jpeg", quality: 0.88 },
-            html2canvas: { scale: 2, useCORS: true, allowTaint: true, logging: false },
-            jsPDF: { unit: "mm", format: "a4", orientation: "portrait" }
-          })
-          .from(wrap)
-          .outputPdf("blob");
-
-        var pdfFile = new File([pdfBlob], safeName, { type: "application/pdf" });
-
-        // בנייד (אנדרואיד / אייפון): פתיחת תפריט השיתוף עם הקובץ המצורף לוואטסאפ
-        if (navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
-          await navigator.share({
-            files: [pdfFile],
-            title: titleText || safeName
-          });
-        } else {
-          // במחשב: הורדת הקובץ + פתיחת WhatsApp Web לגרירה
-          var url = URL.createObjectURL(pdfBlob);
-          var a = document.createElement("a");
-          a.href = url;
-          a.download = safeName;
-          a.click();
-          setTimeout(function() { URL.revokeObjectURL(url); }, 3000);
-          window.open("https://wa.me/?text=" + encodeURIComponent((titleText || "דוח") + " (קובץ ה-PDF הורד למחשב — גרור אותו לכאן)"), "_blank");
-        }
-      } catch (err) {
-        if (err && err.name !== "AbortError") {
-          alert("שגיאה ביצירת ה-PDF: " + (err.message || err));
-        }
-      } finally {
-        if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
-        if (btnEl) {
-          btnEl.disabled = false;
-          btnEl.innerHTML = origText;
-        }
-      }
-    };
-
     var printBtn = document.getElementById("repPrintPdfBtn");
     if (printBtn) printBtn.onclick = printOrSavePdf;
     var waBtn = document.getElementById("repWhatsappBtn");
     if (waBtn) waBtn.onclick = sendReportViaWhatsapp;
 
-    var waPdfBtn = document.getElementById("repWhatsappPdfBtn");
-    if (waPdfBtn) {
-      waPdfBtn.onclick = function() {
-        var tasks = getReportTasks();
-        var includePhotos = includePhotosChk ? includePhotosChk.checked : true;
-        var isHandover = Boolean(handoverChk && handoverChk.checked);
-        var proj = (typeof currentProject !== "undefined" && currentProject) ? currentProject : "פרויקט";
-        var html = buildPrintableHtml(tasks, includePhotos);
-        var title = (isHandover ? "פרוטוקול_מסירה_" : "דוח_ליקויים_") + proj;
-        window.shareHtmlAsPdfToWhatsapp(html, title, title.replace(/_/g, " "), waPdfBtn);
-      };
-    }
     // הזרקה אוטומטית של כפתור "דוח לקבלן" ליד כפתורי תצוגת רשימה/מפה בפרויקט
     function injectContractorReportButton() {
       if (document.getElementById("btnOpenContractorReport")) return;
