@@ -1279,6 +1279,29 @@
       document.getElementById("projectsHomeScreen").classList.remove("hidden");
     }
 
+function getLobbyOpenCountForProject(pName, cfg) {
+      // 1. אם השרת כבר שלח ספירה מדויקת של רג'קטים פתוחים
+      if (cfg && typeof cfg.openTasksCount === "number") {
+        return cfg.openTasksCount;
+      }
+      // 2. אחרת — חישוב מיידי מהמטמון המקומי של הפרויקט (אם כבר נפתח במכשיר)
+      try {
+        const raw = localStorage.getItem("baram_proj_cache_" + pName);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          const tasks = (parsed && Array.isArray(parsed.tasks)) ? parsed.tasks : [];
+          return tasks.filter(function(t) {
+            const sup = String(t.supervision || "");
+            const isApproved = sup.includes("אישור ביצוע");
+            const isRedo = sup.includes("לביצוע חוזר");
+            const isDone = String(t.status || "").trim() === "בוצע";
+            return isRedo || (!isApproved && !isDone);
+          }).length;
+        }
+      } catch (e) {}
+      return null;
+    }
+
     function renderProjectsLobby() {
       const grid = document.getElementById("lobbyProjectsGrid");
       if (!grid) return;
@@ -1303,11 +1326,24 @@
         const cfg = projectConfigMap[pName.trim().toLowerCase()] || {};
         const theme = vibrantThemes[i % vibrantThemes.length];
         const notesTxt = cfg.notes ? cfg.notes : "ניהול רג'קטים, תוכניות עבודה ובקרת איכות";
+        const openCount = getLobbyOpenCountForProject(pName, cfg);
+
+        let countBadgeHtml = "";
+        if (openCount !== null) {
+          if (openCount > 0) {
+            countBadgeHtml = '<span class="bg-slate-950/85 text-amber-300 border border-amber-400/50 font-black px-2.5 py-1 rounded-xl text-xs shadow flex items-center gap-1"><span>🔴</span><span>' + openCount + ' לביצוע</span></span>';
+          } else {
+            countBadgeHtml = '<span class="bg-emerald-950/80 text-emerald-300 border border-emerald-400/50 font-black px-2.5 py-1 rounded-xl text-xs shadow flex items-center gap-1"><span>✅</span><span>0 לביצוע</span></span>';
+          }
+        }
 
         html += '<button type="button" onclick="selectProjectFromLobbyByIndex(' + i + ')" class="group bg-gradient-to-br ' + theme.bg + ' border-2 p-5 rounded-3xl shadow-xl text-right flex flex-col justify-between gap-4 transition transform hover:-translate-y-1 hover:brightness-110 active:scale-95">' +
-          '<div class="flex items-start justify-between gap-3 w-full">' +
+          '<div class="flex items-start justify-between gap-2 w-full">' +
             '<div class="w-12 h-12 rounded-2xl ' + theme.iconBg + ' border flex items-center justify-center text-2xl shrink-0 shadow-inner">🏗️</div>' +
-            '<span class="' + theme.badge + ' font-black px-3.5 py-1.5 rounded-xl text-xs shadow-md flex items-center gap-1"><span>כניסה</span><span>⬅</span></span>' +
+            '<div class="flex flex-col items-end gap-1.5">' +
+              '<span class="' + theme.badge + ' font-black px-3.5 py-1.5 rounded-xl text-xs shadow-md flex items-center gap-1"><span>כניסה</span><span>⬅</span></span>' +
+              countBadgeHtml +
+            '</div>' +
           '</div>' +
           '<div class="w-full">' +
             '<h3 class="text-xl sm:text-2xl font-black text-white drop-shadow-sm truncate">' + escapeHtml(pName) + '</h3>' +
