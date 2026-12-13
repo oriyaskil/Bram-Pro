@@ -10911,7 +10911,7 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
       };
     }
 
- // פונקציה גלובלית להמרת HTML ל-PDF ושיתוף ישיר לוואטסאפ (משמשת גם את הדוח הכללי)
+// פונקציה גלובלית להמרת HTML ל-PDF ושיתוף ישיר לוואטסאפ (עוקף באג RTL של html2pdf)
     window.shareHtmlAsPdfToWhatsapp = async function(htmlContent, fileName, titleText, btnEl) {
       if (typeof html2pdf === "undefined") {
         alert("ספריית ה-PDF עדיין נטענת, נסה שוב בעוד רגע.");
@@ -10923,40 +10923,55 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
         btnEl.innerHTML = "⏳ מכין PDF...";
       }
 
-      // יצירת מיכל זמני נסתר לרינדור ה-PDF
-      var wrap = document.createElement("div");
-      wrap.style.position = "fixed";
-      wrap.style.left = "-9999px";
-      wrap.style.top = "0";
-      wrap.style.width = "794px"; // רוחב A4 בפיקסלים
-      wrap.style.background = "#ffffff";
-      wrap.style.padding = "16px";
-      wrap.innerHTML = htmlContent;
-      document.body.appendChild(wrap);
+      var savedScrollY = window.scrollY || 0;
+      var host = document.createElement("div");
+      host.setAttribute("dir", "ltr");
+      host.style.cssText = "position:fixed;top:0;left:0;width:794px;background:#ffffff;z-index:2147483647;margin:0;padding:0;direction:ltr;text-align:left;";
+
+      var contentBox = document.createElement("div");
+      contentBox.setAttribute("dir", "rtl");
+      contentBox.style.cssText = "width:794px;box-sizing:border-box;background:#ffffff;color:#0f172a;padding:18px;font-family:Heebo,Arial,sans-serif;direction:rtl;text-align:right;";
+      contentBox.innerHTML = htmlContent;
+
+      host.appendChild(contentBox);
+      document.body.appendChild(host);
 
       try {
-        var safeName = String(fileName || "report.pdf").replace(/[\\/:*?"<>|]/g, "_") + ".pdf";
+        window.scrollTo(0, 0);
+        // המתנה קצרה לציור התוכן והטבלה לפני הצילום
+        await new Promise(function(resolve) { setTimeout(resolve, 250); });
+
+        var safeName = String(fileName || "report").replace(/[\\/:*?"<>|]/g, "_") + ".pdf";
         var pdfBlob = await html2pdf()
           .set({
-            margin: 8,
+            margin: 6,
             filename: safeName,
-            image: { type: "jpeg", quality: 0.88 },
-            html2canvas: { scale: 2, useCORS: true, allowTaint: true, logging: false },
+            image: { type: "jpeg", quality: 0.85 },
+            html2canvas: {
+              scale: 1.8,
+              useCORS: true,
+              allowTaint: false,
+              backgroundColor: "#ffffff",
+              scrollX: 0,
+              scrollY: 0,
+              x: 0,
+              y: 0,
+              windowWidth: 794,
+              logging: false
+            },
             jsPDF: { unit: "mm", format: "a4", orientation: "portrait" }
           })
-          .from(wrap)
+          .from(contentBox)
           .outputPdf("blob");
 
         var pdfFile = new File([pdfBlob], safeName, { type: "application/pdf" });
 
-        // בנייד (אנדרואיד / אייפון): פתיחת תפריט השיתוף עם הקובץ המצורף לוואטסאפ
         if (navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
           await navigator.share({
             files: [pdfFile],
             title: titleText || safeName
           });
         } else {
-          // במחשב: הורדת הקובץ + פתיחת WhatsApp Web לגרירה
           var url = URL.createObjectURL(pdfBlob);
           var a = document.createElement("a");
           a.href = url;
@@ -10970,7 +10985,8 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
           alert("שגיאה ביצירת ה-PDF: " + (err.message || err));
         }
       } finally {
-        if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
+        if (host.parentNode) host.parentNode.removeChild(host);
+        window.scrollTo(0, savedScrollY);
         if (btnEl) {
           btnEl.disabled = false;
           btnEl.innerHTML = origText;
