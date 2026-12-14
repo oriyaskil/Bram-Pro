@@ -1,20 +1,38 @@
 <!DOCTYPE html>
 <html lang="he" dir="rtl">
 <head>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
-  <link rel="manifest" href="./manifest.json">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>Baram-project</title>
   <meta name="theme-color" content="#0b0f19">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Bar.pro">
-  <link rel="apple-touch-icon" href="./icon-192.png">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
 
 <script>
-  // גשר אוטומטי מ-Netlify ל-Google Apps Script (doPost)
-  (function initGasBridge() {
-    if (typeof window.google !== "undefined" && window.google.script && window.google.script.run) {
-      return; // רץ בתוך GAS, לא מתערבים
+  // זיהוי סביבת הרצה: Apps Script מול GitHub Pages
+  (function initUniversalEnvironment() {
+    var isGas = (typeof window.google !== "undefined" && window.google.script && window.google.script.run) ||
+                location.hostname.indexOf("googleusercontent.com") !== -1 ||
+                location.hostname.indexOf("script.google.com") !== -1;
+
+    if (isGas) {
+      return; // רץ בתוך GAS — לא טוענים קבצי PWA ולא מפעילים גשר
     }
+
+    // טעינת קבצי PWA (מניפסט ואייקונים) רק ב-GitHub Pages
+    [
+      { rel: "manifest", href: "./manifest.json" },
+      { rel: "apple-touch-icon", href: "./icon-192.png" },
+      { rel: "icon", type: "image/png", sizes: "192x192", href: "./icon-192.png" }
+    ].forEach(function(attrs) {
+      var link = document.createElement("link");
+      Object.keys(attrs).forEach(function(k) { link.setAttribute(k, attrs[k]); });
+      document.head.appendChild(link);
+    });
+
+    // גשר אוטומטי מ-GitHub Pages ל-Google Apps Script (doPost)
     var GAS_API_URL = "https://script.google.com/macros/s/AKfycbyhhRkIveg-FllDdefRFHCPzfHRCY-YgSA1bLR7D8aRI5igGLo6eqDLba9_41NPSzQa2g/exec";
 
     function createRunner(successCb, failureCb) {
@@ -57,10 +75,6 @@
     window.google.script.run = createRunner(null, null);
   })();
 </script>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-  <title>Baram-project</title>
- <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
 
   <script src="https://cdn.tailwindcss.com"></script>
   <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;700;800;900&display=swap" rel="stylesheet">
@@ -11587,7 +11601,9 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
 </script>
 
 <script>
-  if ("serviceWorker" in navigator) {
+  if ("serviceWorker" in navigator &&
+      location.hostname.indexOf("googleusercontent.com") === -1 &&
+      location.hostname.indexOf("script.google.com") === -1) {
     window.addEventListener("load", function() {
       navigator.serviceWorker.register("./sw.js").catch(function(err) { console.log("SW registration failed:", err); });
     });
