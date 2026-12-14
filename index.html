@@ -729,14 +729,18 @@
             </div>
           </div>
 
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label class="block text-xs font-bold text-slate-700 mb-1">מספר טלפון נייד</label>
               <input type="tel" id="permUserPhone" placeholder="052-0000000" class="w-full border-2 border-slate-200 p-2.5 rounded-xl bg-slate-50 font-mono text-sm touch-btn">
             </div>
             <div>
-              <label class="block text-xs font-bold text-slate-700 mb-1">מספר וואטסאפ (ניתן להשאיר ריק לאוטומטי)</label>
+              <label class="block text-xs font-bold text-slate-700 mb-1">מספר וואטסאפ (ריק = אוטומטי)</label>
               <input type="text" id="permUserWhatsapp" placeholder="972520000000" class="w-full border-2 border-slate-200 p-2.5 rounded-xl bg-slate-50 font-mono text-sm touch-btn">
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-amber-700 mb-1">🔑 קוד PIN אישי (4 ספרות)</label>
+              <input type="text" inputmode="numeric" maxlength="4" id="permUserPin" placeholder="למשל: 1234" class="w-full border-2 border-amber-300 p-2.5 rounded-xl bg-amber-50/50 font-mono font-black text-center tracking-widest text-sm touch-btn">
             </div>
           </div>
 
@@ -3900,6 +3904,7 @@ function generateLocalPdfReport(sendToWhatsapp, btnEl) {
     }
 
     function loadAdminUsersList() {
+      const token = (function() { try { return localStorage.getItem("baram_session_token") || ""; } catch (e) { return ""; } })();
       google.script.run
         .withSuccessHandler(function(list) {
           loadedUsersList = list || [];
@@ -3907,7 +3912,9 @@ function generateLocalPdfReport(sendToWhatsapp, btnEl) {
           if (!cont) return;
           cont.innerHTML = loadedUsersList.map((u, idx) =>
             '<div class="flex flex-wrap items-center justify-between gap-2 p-3 bg-slate-50 rounded-xl border border-slate-200">' +
-            '<div><div class="font-black text-slate-900">' + escapeHtml(u.name) + ' <span class="text-xs bg-amber-100 text-amber-900 px-2 py-0.5 rounded font-bold">' + escapeHtml(u.role) + '</span></div>' +
+            '<div><div class="font-black text-slate-900">' + escapeHtml(u.name) + ' <span class="text-xs bg-amber-100 text-amber-900 px-2 py-0.5 rounded font-bold">' + escapeHtml(u.role) + '</span>' +
+            (u.pin ? ' <span class="text-xs bg-slate-800 text-amber-300 px-2 py-0.5 rounded font-mono font-bold">🔑 ' + escapeHtml(u.pin) + '</span>' : '') +
+            '</div>' +
             '<div class="text-xs text-slate-500 font-mono">' + escapeHtml(u.email) + ' | 📞 ' + escapeHtml(u.phone || "-") + '</div>' +
             '<div class="text-xs text-indigo-700 font-bold">פרויקטים: ' + escapeHtml(u.allowedProjects) + (u.detailedRole ? ' • תפקיד: ' + escapeHtml(u.detailedRole) : '') + '</div></div>' +
             '<div class="flex items-center gap-1.5">' +
@@ -3916,7 +3923,7 @@ function generateLocalPdfReport(sendToWhatsapp, btnEl) {
             '</div></div>'
           ).join('');
         })
-       .getAllUsersList(localStorage.getItem("baram_session_token") || "");
+        .getAllUsersList(token);
     }
 
     function editUserFromTable(idx) {
@@ -3930,6 +3937,8 @@ function generateLocalPdfReport(sendToWhatsapp, btnEl) {
       document.getElementById("permUserDetailedRole").value = u.detailedRole || "";
       document.getElementById("permUserPhone").value = u.phone || "";
       document.getElementById("permUserWhatsapp").value = u.whatsapp || "";
+      const pinEl = document.getElementById("permUserPin");
+      if (pinEl) pinEl.value = u.pin || "";
       document.getElementById("cancelEditUserBtn").classList.remove("hidden");
       document.getElementById("userEditFormCard").scrollIntoView({ behavior: "smooth" });
     }
@@ -3943,6 +3952,8 @@ function generateLocalPdfReport(sendToWhatsapp, btnEl) {
       document.getElementById("permUserDetailedRole").value = "";
       document.getElementById("permUserPhone").value = "";
       document.getElementById("permUserWhatsapp").value = "";
+      const pinEl = document.getElementById("permUserPin");
+      if (pinEl) pinEl.value = "";
       document.getElementById("cancelEditUserBtn").classList.add("hidden");
     }
 
@@ -3951,6 +3962,12 @@ function generateLocalPdfReport(sendToWhatsapp, btnEl) {
       const name = document.getElementById("permUserName").value.trim();
       if (!email || !name) {
         alert("חובה להזין כתובת מייל Google לכניסה ושם מלא");
+        return;
+      }
+      const pinEl = document.getElementById("permUserPin");
+      const pinVal = pinEl ? pinEl.value.trim() : "";
+      if (pinVal && !/^\d{4}$/.test(pinVal)) {
+        alert("קוד PIN חייב להכיל 4 ספרות בלבד (או להשאיר ריק)");
         return;
       }
       showSplashLoader("שומר הרשאות ופרטי קשר...");
@@ -3962,8 +3979,10 @@ function generateLocalPdfReport(sendToWhatsapp, btnEl) {
         allowedProjects: document.getElementById("permUserProjects").value.trim() || "הכל",
         detailedRole: document.getElementById("permUserDetailedRole").value.trim(),
         phone: document.getElementById("permUserPhone").value.trim(),
-        whatsapp: document.getElementById("permUserWhatsapp").value.trim()
+        whatsapp: document.getElementById("permUserWhatsapp").value.trim(),
+        pin: pinVal
       };
+      const token = (function() { try { return localStorage.getItem("baram_session_token") || ""; } catch (e) { return ""; } })();
       google.script.run
         .withSuccessHandler(function(res) {
           hideSplashLoader();
@@ -3977,12 +3996,13 @@ function generateLocalPdfReport(sendToWhatsapp, btnEl) {
         .withFailureHandler(function() {
           hideSplashLoader();
         })
-        .saveUserPermission(userData, localStorage.getItem("baram_session_token") || "");
+        .saveUserPermission(payload, token);
     }
 
     function deleteUserFromTable(email) {
       if (!confirm("למחוק את המשתמש " + email + "?")) return;
       showSplashLoader("מוחק משתמש...");
+      const token = (function() { try { return localStorage.getItem("baram_session_token") || ""; } catch (e) { return ""; } })();
       google.script.run
         .withSuccessHandler(function() {
           hideSplashLoader();
@@ -3991,7 +4011,7 @@ function generateLocalPdfReport(sendToWhatsapp, btnEl) {
         .withFailureHandler(function() {
           hideSplashLoader();
         })
-        .deleteUserPermission(email, localStorage.getItem("baram_session_token") || "");
+        .deleteUserPermission(email, token);
     }
 
     function loadAdminDriveLinks() {
