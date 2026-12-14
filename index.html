@@ -3916,7 +3916,7 @@ function generateLocalPdfReport(sendToWhatsapp, btnEl) {
             '</div></div>'
           ).join('');
         })
-        .getAllUsersList();
+       .getAllUsersList(localStorage.getItem("baram_session_token") || "");
     }
 
     function editUserFromTable(idx) {
@@ -3977,7 +3977,7 @@ function generateLocalPdfReport(sendToWhatsapp, btnEl) {
         .withFailureHandler(function() {
           hideSplashLoader();
         })
-        .saveUserPermission(payload);
+        .saveUserPermission(userData, localStorage.getItem("baram_session_token") || "");
     }
 
     function deleteUserFromTable(email) {
@@ -3991,7 +3991,7 @@ function generateLocalPdfReport(sendToWhatsapp, btnEl) {
         .withFailureHandler(function() {
           hideSplashLoader();
         })
-        .deleteUserPermission(email);
+        .deleteUserPermission(email, localStorage.getItem("baram_session_token") || "");
     }
 
     function loadAdminDriveLinks() {
