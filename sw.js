@@ -1,4 +1,4 @@
-const CACHE_NAME = "baram-pro-v2";
+const CACHE_NAME = "baram-pro-v3";
 
 // התקנה מיידית ללא המתנה לסגירת לשוניות ישנות
 self.addEventListener("install", (event) => {
@@ -18,15 +18,21 @@ self.addEventListener("activate", (event) => {
   );
 });
 
-// אסטרטגיית Network-First: תמיד מושך קודם את הגרסה החדשה מהשרת,
-// ורק אם אין קליטה בשטח — נופל לגרסה השמורה במטמון
+// אסטרטגיית Network-First נקייה: תמיד בודק גרסה חדשה מהשרת,
+// מתעלם מתוספי דפדפן ומקריאות API של Google Apps Script
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
+  if (!event.request.url.startsWith("http")) return;
+  if (event.request.url.includes("script.google.com") || event.request.url.includes("googleusercontent.com")) return;
+
+  const fetchRequest = event.request.mode === "navigate"
+    ? new Request(event.request, { cache: "no-cache" })
+    : event.request;
 
   event.respondWith(
-    fetch(event.request)
+    fetch(fetchRequest)
       .then((networkResponse) => {
-        if (networkResponse && networkResponse.status === 200) {
+        if (networkResponse && networkResponse.status === 200 && networkResponse.type === "basic") {
           const copy = networkResponse.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
         }
