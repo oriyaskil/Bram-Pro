@@ -7818,13 +7818,25 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
 
     function ensureGisLibrariesLoaded(callback) {
       ensureLeafletLoaded(function() {
+        function ensureToGeoJson(next) {
+          if (window.toGeoJSON) {
+            next();
+            return;
+          }
+          var kmlSc = document.createElement("script");
+          kmlSc.src = "https://unpkg.com/@tmcw/togeojson@5.8.1/dist/togeojson.umd.js";
+          kmlSc.onload = next;
+          kmlSc.onerror = next;
+          document.head.appendChild(kmlSc);
+        }
+
         if (window.proj4) {
-          callback();
+          ensureToGeoJson(callback);
           return;
         }
         var sc = document.createElement("script");
         sc.src = "https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.11.0/proj4.js";
-        sc.onload = callback;
+        sc.onload = function() { ensureToGeoJson(callback); };
         document.head.appendChild(sc);
       });
     }
@@ -7929,7 +7941,7 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
               var isAdmin = (typeof currentUser !== "undefined" && currentUser && (currentUser.role === "מנהל" || currentUser.role === "פיקוח"));
               if (!isAdmin) return '';
               return '<button type="button" onclick="document.getElementById(\'gis-file-upload\').click()" class="cursor-pointer bg-sky-600 hover:bg-sky-500 text-white font-black px-2.5 sm:px-3 py-2 rounded-xl text-xs flex items-center gap-1 shadow active:scale-95 transition touch-btn">' +
-                '<i class="fa-solid fa-file-import"></i><span>טען DXF</span>' +
+                '<i class="fa-solid fa-file-import"></i><span>DXF / KML</span>' +
               '</button>' +
               '<button type="button" id="gis-top-save-btn" class="bg-amber-500 hover:bg-amber-400 text-slate-950 font-black px-2.5 sm:px-3 py-2 rounded-xl text-xs flex items-center gap-1 shadow active:scale-95 transition touch-btn" title="שמור שכבות והגדרות בענן">' +
                 '<i class="fa-solid fa-cloud-arrow-up"></i><span>שמור מפה</span>' +
@@ -7975,7 +7987,7 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
                 '<button type="button" data-gistab="regects" class="gis-tab-btn py-2.5 text-slate-400 border-b-2 border-transparent flex items-center justify-center gap-1"><span>רג\'קטים (<span id="gis-regects-count-badge">0</span>)</span></button>' +
               '</div>' +
 
-              '<input id="gis-file-upload" type="file" accept=".dxf,.geojson,.json" multiple class="hidden">' +
+              '<input id="gis-file-upload" type="file" accept=".dxf,.kml,.geojson,.json,application/vnd.google-earth.kml+xml" multiple class="hidden">' +
 
               '<div id="gis-tab-layers" class="gis-tab-content flex-1 flex flex-col min-h-0 overflow-hidden p-2.5 space-y-2">' +
                 '<div class="flex items-center gap-1.5 shrink-0">' +
@@ -9196,7 +9208,7 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
       function handleUploadedFiles(fileList) {
         var isAdmin = (typeof currentUser !== "undefined" && currentUser && (currentUser.role === "מנהל" || currentUser.role === "פיקוח"));
         if (!isAdmin) {
-          showToast('טעינת קובצי DXF מותרת למנהלים ופיקוח בלבד');
+          showToast('טעינת קובצי DXF / KML מותרת למנהלים ופיקוח בלבד');
           return;
         }
       
@@ -9209,18 +9221,31 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
           var cleanFileName = file.name.replace(/\.[^/.]+$/, "");
 
           reader.onload = function(e) {
-            var content = decodeArrayBufferSmart(e.target.result);
             if (ext === 'dxf') {
+              var content = decodeArrayBufferSmart(e.target.result);
               var parsed = parseDxfContent(content, cleanFileName);
               rawCadEntities = rawCadEntities.concat(parsed);
               rebuildMapFromEntities(true);
               saveGisStateEverywhere(false);
               showToast('נטען קובץ DXF: ' + cleanFileName + ' (' + Object.keys(cadLayersRegistry).length + ' שכבות)');
+            } else if (ext === 'kml') {
+              try {
+                var kmlText = new TextDecoder('utf-8').decode(e.target.result);
+                var geojsonFromKml = parseKmlTextToGeoJson(kmlText, cleanFileName);
+                importGeoJsonObject(geojsonFromKml, cleanFileName);
+                saveGisStateEverywhere(false);
+                showToast('נטען קובץ KML: ' + cleanFileName + ' (' + Object.keys(cadLayersRegistry).length + ' שכבות)');
+              } catch (err) {
+                console.error('KML parse error:', err);
+                showToast('שגיאה בקריאת קובץ KML: ' + (err && err.message ? err.message : 'קובץ לא תקין'));
+              }
             } else if (ext === 'geojson' || ext === 'json') {
               try {
-                var geojson = JSON.parse(content);
+                var jsonText = new TextDecoder('utf-8').decode(e.target.result);
+                var geojson = JSON.parse(jsonText);
                 importGeoJsonObject(geojson, cleanFileName);
                 saveGisStateEverywhere(false);
+                showToast('נטען קובץ GeoJSON: ' + cleanFileName);
               } catch (err) {
                 showToast('שגיאה בקריאת קובץ GeoJSON');
               }
@@ -9230,17 +9255,178 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
         });
       }
 
+      function parseKmlTextToGeoJson(kmlText, defaultLayerName) {
+        var parser = new DOMParser();
+        var xmlDoc = parser.parseFromString(kmlText, 'text/xml');
+        if (xmlDoc.querySelector('parsererror')) {
+          throw new Error('מבנה XML לא תקין');
+        }
+
+        // שיוך שם התיקייה (Folder) לכל Placemark כשם שכבה
+        var placemarks = xmlDoc.getElementsByTagName('Placemark');
+        for (var i = 0; i < placemarks.length; i++) {
+          var pm = placemarks[i];
+          var folderName = '';
+          var parent = pm.parentNode;
+          while (parent && parent.nodeType === 1) {
+            if (parent.localName === 'Folder') {
+              for (var c = 0; c < parent.childNodes.length; c++) {
+                if (parent.childNodes[c].nodeType === 1 && parent.childNodes[c].localName === 'name') {
+                  folderName = (parent.childNodes[c].textContent || '').trim();
+                  break;
+                }
+              }
+              if (folderName) break;
+            }
+            parent = parent.parentNode;
+          }
+          pm.setAttribute('data-gis-layer', folderName || defaultLayerName);
+        }
+
+        // שימוש בספריית toGeoJSON אם נטענה, או מפענח מובנה כגיבוי מלא
+        if (window.toGeoJSON && typeof window.toGeoJSON.kml === 'function') {
+          var converted = window.toGeoJSON.kml(xmlDoc);
+          if (converted && Array.isArray(converted.features)) {
+            for (var fIdx = 0; fIdx < converted.features.length; fIdx++) {
+              var feat = converted.features[fIdx];
+              feat.properties = feat.properties || {};
+              if (!feat.properties.layer && placemarks[fIdx]) {
+                feat.properties.layer = placemarks[fIdx].getAttribute('data-gis-layer') || defaultLayerName;
+              }
+            }
+            return converted;
+          }
+        }
+
+        // מפענח XML מובנה לגיבוי (נקודות, קווים ופוליגונים)
+        function parseCoordsString(str) {
+          return String(str || '').trim().split(/\s+/).map(function(pair) {
+            var parts = pair.split(',');
+            if (parts.length < 2) return null;
+            var lng = parseFloat(parts[0]), lat = parseFloat(parts[1]);
+            return (isFinite(lng) && isFinite(lat)) ? [lng, lat] : null;
+          }).filter(Boolean);
+        }
+
+        var features = [];
+        for (var pIdx = 0; pIdx < placemarks.length; pIdx++) {
+          var pNode = placemarks[pIdx];
+          var layerAttr = pNode.getAttribute('data-gis-layer') || defaultLayerName;
+          var pName = '', pDesc = '';
+          for (var ch = 0; ch < pNode.childNodes.length; ch++) {
+            var child = pNode.childNodes[ch];
+            if (child.nodeType !== 1) continue;
+            if (child.localName === 'name') pName = (child.textContent || '').trim();
+            else if (child.localName === 'description') pDesc = (child.textContent || '').trim();
+          }
+
+          var pts = pNode.getElementsByTagName('Point');
+          for (var a = 0; a < pts.length; a++) {
+            var cEl = pts[a].getElementsByTagName('coordinates')[0];
+            var arr = cEl ? parseCoordsString(cEl.textContent) : [];
+            if (arr.length > 0) {
+              features.push({ type: 'Feature', properties: { layer: layerAttr, name: pName, description: pDesc }, geometry: { type: 'Point', coordinates: arr[0] } });
+            }
+          }
+
+          var lines = pNode.getElementsByTagName('LineString');
+          for (var b = 0; b < lines.length; b++) {
+            var lcEl = lines[b].getElementsByTagName('coordinates')[0];
+            var lArr = lcEl ? parseCoordsString(lcEl.textContent) : [];
+            if (lArr.length > 1) {
+              features.push({ type: 'Feature', properties: { layer: layerAttr, name: pName, description: pDesc }, geometry: { type: 'LineString', coordinates: lArr } });
+            }
+          }
+
+          var polys = pNode.getElementsByTagName('Polygon');
+          for (var d = 0; d < polys.length; d++) {
+            var outer = polys[d].getElementsByTagName('outerBoundaryIs')[0] || polys[d];
+            var pcEl = outer.getElementsByTagName('coordinates')[0];
+            var pArr = pcEl ? parseCoordsString(pcEl.textContent) : [];
+            if (pArr.length > 2) {
+              features.push({ type: 'Feature', properties: { layer: layerAttr, name: pName, description: pDesc }, geometry: { type: 'Polygon', coordinates: [pArr] } });
+            }
+          }
+        }
+        return { type: 'FeatureCollection', features: features };
+      }
+
       function importGeoJsonObject(geojson, cleanFileName) {
-        var features = geojson.type === 'FeatureCollection' ? geojson.features : [geojson];
+        var features = geojson.type === 'FeatureCollection' ? (geojson.features || []) : [geojson];
+        var importedPointsCount = 0;
+
+        function toItmCoord(c) {
+          return (c[0] >= 33 && c[0] <= 37) ? latLngToItm(c[1], c[0]) : { x: c[0], y: c[1] };
+        }
+
+        function processGeometry(geom, props, cadLayerName) {
+          if (!geom) return;
+          var featName = (props && (props.name || props.Name || props.TITLE)) ? String(props.name || props.Name || props.TITLE).trim() : '';
+          var rawDesc = (props && (props.description || props.Description)) ? String(props.description || props.Description).replace(/<[^>]*>/g, ' ').trim() : '';
+          var fullDesc = [featName, rawDesc].filter(Boolean).join(' — ');
+          var colorHex = (props && (props.stroke || props.fill)) ? String(props.stroke || props.fill).trim() : null;
+
+          if (geom.type === 'GeometryCollection' && Array.isArray(geom.geometries)) {
+            geom.geometries.forEach(function(g) { processGeometry(g, props, cadLayerName); });
+          } else if (geom.type === 'LineString') {
+            var verts = (geom.coordinates || []).map(toItmCoord);
+            if (verts.length > 1) {
+              rawCadEntities.push({ type: 'LWPOLYLINE', layer: cadLayerName, cadLayer: cadLayerName, sourceFile: cleanFileName, description: fullDesc, trueColorHex: colorHex, vertices: verts });
+            }
+          } else if (geom.type === 'MultiLineString') {
+            (geom.coordinates || []).forEach(function(lineCoords) {
+              var verts = lineCoords.map(toItmCoord);
+              if (verts.length > 1) {
+                rawCadEntities.push({ type: 'LWPOLYLINE', layer: cadLayerName, cadLayer: cadLayerName, sourceFile: cleanFileName, description: fullDesc, trueColorHex: colorHex, vertices: verts });
+              }
+            });
+          } else if (geom.type === 'Polygon') {
+            (geom.coordinates || []).forEach(function(ringCoords) {
+              var verts = ringCoords.map(toItmCoord);
+              if (verts.length > 2) {
+                rawCadEntities.push({ type: 'LWPOLYLINE', closed: true, layer: cadLayerName, cadLayer: cadLayerName, sourceFile: cleanFileName, description: fullDesc, trueColorHex: colorHex, vertices: verts });
+              }
+            });
+          } else if (geom.type === 'MultiPolygon') {
+            (geom.coordinates || []).forEach(function(polyCoords) {
+              (polyCoords || []).forEach(function(ringCoords) {
+                var verts = ringCoords.map(toItmCoord);
+                if (verts.length > 2) {
+                  rawCadEntities.push({ type: 'LWPOLYLINE', closed: true, layer: cadLayerName, cadLayer: cadLayerName, sourceFile: cleanFileName, description: fullDesc, trueColorHex: colorHex, vertices: verts });
+                }
+              });
+            });
+          } else if (geom.type === 'Point' && Array.isArray(geom.coordinates)) {
+            var pt = toItmCoord(geom.coordinates);
+            importedPointsCount++;
+            rawCadEntities.push({ type: 'POINT', layer: cadLayerName, cadLayer: cadLayerName, sourceFile: cleanFileName, description: fullDesc, trueColorHex: colorHex, x: pt.x, y: pt.y });
+            if (featName) {
+              rawCadEntities.push({ type: 'TEXT', layer: cadLayerName, cadLayer: cadLayerName, sourceFile: cleanFileName, text: featName, description: fullDesc, trueColorHex: colorHex, x: pt.x, y: pt.y });
+            }
+          } else if (geom.type === 'MultiPoint') {
+            (geom.coordinates || []).forEach(function(ptCoords) {
+              var pt = toItmCoord(ptCoords);
+              importedPointsCount++;
+              rawCadEntities.push({ type: 'POINT', layer: cadLayerName, cadLayer: cadLayerName, sourceFile: cleanFileName, description: fullDesc, trueColorHex: colorHex, x: pt.x, y: pt.y });
+            });
+          }
+        }
+
         features.forEach(function(f) {
           if (!f || !f.geometry) return;
           var cadLayerName = (f.properties && f.properties.layer) || cleanFileName;
-          var geom = f.geometry;
-          if (geom.type === 'LineString') {
-            var verts = geom.coordinates.map(function(c) { return (c[0] >= 33 && c[0] <= 37) ? latLngToItm(c[1], c[0]) : { x: c[0], y: c[1] }; });
-            rawCadEntities.push({ type: 'LWPOLYLINE', layer: cadLayerName, cadLayer: cadLayerName, sourceFile: cleanFileName, vertices: verts });
-          }
+          processGeometry(f.geometry, f.properties || {}, cadLayerName);
         });
+
+        // אם קובץ ה-KML מכיל נקודות וגודל הנקודות מוגדר כרגע על 0 (מוסתר), נגדיל אוטומטית ל-5 כדי שיראו אותן מיד
+        if (importedPointsCount > 0 && typeof globalPointSize !== 'undefined' && globalPointSize === 0) {
+          globalPointSize = 5;
+          var slider = document.getElementById('gis-point-size-slider');
+          var badge = document.getElementById('gis-point-size-badge');
+          if (slider) slider.value = 5;
+          if (badge) badge.textContent = '5px';
+        }
+
         rebuildMapFromEntities(true);
       }
 
