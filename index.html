@@ -3719,8 +3719,12 @@ function generateLocalPdfReport(sendToWhatsapp, btnEl) {
       const statusMode = document.getElementById("reportStatusVal").value;
       const includePhotos = document.getElementById("includePhotosCheckbox").checked;
       const photoSize = document.getElementById("reportPhotoSizeVal").value;
-      const pxMap = { small: "75px", medium: "135px", large: "195px" };
-      const imgDim = pxMap[photoSize] || "120px";
+      const pxMap = { small: "80px", medium: "135px", large: "190px" };
+      const photoPctMap = { small: "16%", medium: "24%", large: "31%" };
+      const statusPctMap = { small: "40%", medium: "32%", large: "25%" };
+      const imgDim = pxMap[photoSize] || "135px";
+      const photoColPct = photoPctMap[photoSize] || "24%";
+      const statusColPct = includePhotos ? (statusPctMap[photoSize] || "32%") : "40%";
 
       const reportTasks = allProjectTasks.filter(t => {
         const h = String(t.house || "כללי").trim().toUpperCase();
@@ -3750,39 +3754,66 @@ function generateLocalPdfReport(sendToWhatsapp, btnEl) {
             String(r.photoData).split(/\s*\|\s*/).forEach(function(u) {
               const cleanU = u.trim();
               if (cleanU) {
-                imgsArr.push('<img src="' + escapeHtml(cleanU) + '" referrerpolicy="no-referrer" style="width:' + imgDim + ';height:' + imgDim + ';object-fit:cover;border-radius:8px;border:1px solid #cbd5e1;">');
+                imgsArr.push('<img src="' + escapeHtml(cleanU) + '" referrerpolicy="no-referrer" style="width:' + imgDim + ';height:' + imgDim + ';max-width:100%;object-fit:cover;border-radius:8px;border:1px solid #cbd5e1;display:block;">');
               }
             });
           }
           if (r.donePhotoData && String(r.donePhotoData).trim()) {
-            imgsArr.push('<div style="display:inline-flex;flex-direction:column;align-items:center;"><img src="' + escapeHtml(String(r.donePhotoData).trim()) + '" referrerpolicy="no-referrer" style="width:' + imgDim + ';height:' + imgDim + ';object-fit:cover;border-radius:8px;border:2px solid #10b981;"><span style="color:#059669;font-weight:900;font-size:12px;margin-top:3px;">ביצוע</span></div>');
+            imgsArr.push('<div style="display:inline-flex;flex-direction:column;align-items:center;"><img src="' + escapeHtml(String(r.donePhotoData).trim()) + '" referrerpolicy="no-referrer" style="width:' + imgDim + ';height:' + imgDim + ';max-width:100%;object-fit:cover;border-radius:8px;border:2px solid #10b981;display:block;"><span style="color:#059669;font-weight:900;font-size:12px;margin-top:3px;">ביצוע</span></div>');
           }
           if (imgsArr.length > 0) {
-            photosCellHtml = '<div style="display:flex;flex-wrap:wrap;gap:6px;justify-content:center;align-items:flex-start;">' + imgsArr.join('') + '</div>';
+            photosCellHtml = '<div style="display:flex;flex-wrap:wrap;gap:6px;justify-content:center;align-items:center;">' + imgsArr.join('') + '</div>';
           }
         }
 
-        rowsHtml += '<tr style="break-inside:avoid;">' +
-          '<td style="font-weight:900;text-align:center;font-size:16px;">' + escapeHtml(r.house) + '</td>' +
-          '<td style="font-weight:700;font-size:15px;">' + escapeHtml(r.subject) + '</td>' +
-          '<td style="font-size:16px;line-height:1.45;">' + escapeHtml(r.notes) + (r.postNotes ? '<div style="margin-top:5px;color:#4338ca;font-weight:700;font-size:14px;">הערת פיקוח: ' + escapeHtml(r.postNotes) + '</div>' : '') + '</td>' +
-          '<td style="font-size:15px;font-weight:600;">' + escapeHtml(r.assignee || "-") + '</td>' +
-          '<td style="font-size:15px;font-weight:700;">' + escapeHtml(r.status) + (r.supervision ? '<div style="margin-top:3px;font-size:13px;font-weight:600;color:#475569;">' + escapeHtml(r.supervision) + '</div>' : '') + '</td>' +
-          (includePhotos ? '<td style="text-align:center;">' + photosCellHtml + '</td>' : '') +
-          '</tr>';
+        rowsHtml +=
+          '<tbody style="break-inside:avoid;page-break-inside:avoid;">' +
+            '<tr style="background:#f8fafc;">' +
+              '<td style="font-weight:900;text-align:center;font-size:16px;padding:7px 6px;">' + escapeHtml(r.house) + '</td>' +
+              '<td style="font-weight:700;font-size:15px;padding:7px 10px;">' + escapeHtml(r.subject) + '</td>' +
+              '<td style="font-weight:600;font-size:15px;padding:7px 10px;">' + escapeHtml(r.assignee || "-") + '</td>' +
+              '<td style="font-weight:700;font-size:15px;padding:7px 10px;">' + escapeHtml(r.status) + (r.supervision ? ' <span style="font-size:13px;font-weight:600;color:#475569;">(' + escapeHtml(r.supervision) + ')</span>' : '') + '</td>' +
+              (includePhotos ? '<td rowspan="2" style="text-align:center;vertical-align:middle;background:#ffffff;padding:8px;border-bottom:2.5px solid #64748b;">' + photosCellHtml + '</td>' : '') +
+            '</tr>' +
+            '<tr style="background:#ffffff;">' +
+              '<td colspan="4" style="font-size:16px;line-height:1.5;padding:10px 12px;border-bottom:2.5px solid #64748b;">' +
+                '<span style="font-weight:500;color:#0f172a;">' + escapeHtml(r.notes) + '</span>' +
+                (r.postNotes ? '<div style="margin-top:6px;color:#4338ca;font-weight:700;font-size:14px;">הערת פיקוח: ' + escapeHtml(r.postNotes) + '</div>' : '') +
+              '</td>' +
+            '</tr>' +
+          '</tbody>';
       }
+
+      const colGroupHtml = includePhotos
+        ? '<colgroup><col style="width:10%;"><col style="width:18%;"><col style="width:16%;"><col style="width:' + statusColPct + ';"><col style="width:' + photoColPct + ';"></colgroup>'
+        : '<colgroup><col style="width:14%;"><col style="width:24%;"><col style="width:22%;"><col style="width:40%;"></colgroup>';
 
       const reportBodyHtml =
         '<div dir="rtl" style="font-family:Heebo,Arial,sans-serif;color:#0f172a;">' +
-          '<style>.gen-tbl{width:100%;border-collapse:collapse;font-size:15px;line-height:1.45;} .gen-tbl th,.gen-tbl td{border:1px solid #cbd5e1;padding:10px 12px;vertical-align:top;} .gen-tbl th{background:#f1f5f9;font-weight:900;font-size:15px;color:#0f172a;}</style>' +
-          '<div style="display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #0f172a;margin-bottom:16px;background:#0f172a;color:#fff;padding:16px 24px;border-radius:14px;">' +
+          '<style>.gen-tbl{width:100%;border-collapse:collapse;table-layout:fixed;} .gen-tbl th,.gen-tbl td{border:1px solid #cbd5e1;vertical-align:top;word-wrap:break-word;} .gen-tbl th{background:#e2e8f0;font-weight:900;font-size:14px;color:#0f172a;padding:8px;}</style>' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #0f172a;margin-bottom:14px;background:#0f172a;color:#fff;padding:14px 20px;border-radius:14px;">' +
             '<div>' +
-              '<h1 style="margin:0;font-size:24px;color:#fbbf24;">דוח רג\'קטים ופיקוח שטח • ' + escapeHtml(currentProject) + '</h1>' +
-              '<p style="margin:6px 0 0 0;font-size:14px;color:#cbd5e1;">הופק בתאריך: ' + nowStr + ' | סה"כ סעיפים בדוח: ' + reportTasks.length + '</p>' +
+              '<h1 style="margin:0;font-size:22px;color:#fbbf24;">דוח רג\'קטים ופיקוח שטח • ' + escapeHtml(currentProject) + '</h1>' +
+              '<p style="margin:5px 0 0 0;font-size:14px;color:#cbd5e1;">הופק בתאריך: ' + nowStr + ' | סה"כ סעיפים בדוח: ' + reportTasks.length + '</p>' +
             '</div>' +
-            '<img src="' + COMPANY_LOGO_URL + '" referrerpolicy="no-referrer" style="height:68px;object-fit:contain;">' +
+            '<img src="' + COMPANY_LOGO_URL + '" referrerpolicy="no-referrer" style="height:64px;object-fit:contain;">' +
           '</div>' +
-          '<table class="gen-tbl"><thead><tr><th style="width:75px;text-align:center;">בית</th><th style="width:110px;text-align:right;">מקצוע</th><th style="text-align:right;">פירוט הליקוי והנחיות</th><th style="width:95px;text-align:right;">אחראי</th><th style="width:110px;text-align:right;">סטטוס</th>' + (includePhotos ? '<th style="width:135px;text-align:center;">תמונה</th>' : '') + '</tr></thead><tbody>' + rowsHtml + '</tbody></table>' +
+          '<table class="gen-tbl">' +
+            colGroupHtml +
+            '<thead>' +
+              '<tr>' +
+                '<th style="text-align:center;">בית</th>' +
+                '<th style="text-align:right;">מקצוע</th>' +
+                '<th style="text-align:right;">אחראי</th>' +
+                '<th style="text-align:right;">סטטוס</th>' +
+                (includePhotos ? '<th rowspan="2" style="text-align:center;vertical-align:middle;">תמונה</th>' : '') +
+              '</tr>' +
+              '<tr>' +
+                '<th colspan="4" style="text-align:right;background:#f1f5f9;font-size:13px;padding:6px 12px;border-bottom:2px solid #64748b;">פירוט הליקוי והנחיות</th>' +
+              '</tr>' +
+            '</thead>' +
+            rowsHtml +
+          '</table>' +
         '</div>';
 
       // מצב שליחה ישירה כ-PDF לוואטסאפ
@@ -3805,8 +3836,8 @@ function generateLocalPdfReport(sendToWhatsapp, btnEl) {
       }
 
       const docHtml = '<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="UTF-8"><title>דוח רג\'קטים - ' + escapeHtml(currentProject) + '</title>' +
-        '<link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;700;900&display=swap" rel="stylesheet">' +
-        '<style>body{font-family:"Heebo",sans-serif;padding:20px;color:#0f172a;} @media print{.no-print{display:none;}}</style></head><body>' +
+        '<link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;600;700;900&display=swap" rel="stylesheet">' +
+        '<style>@page{size:A4 portrait;margin:10mm;} body{font-family:"Heebo",sans-serif;padding:16px;color:#0f172a;margin:0;} @media print{.no-print{display:none;} body{padding:0;}}</style></head><body>' +
         '<div class="no-print" style="margin-bottom:14px;display:flex;gap:10px;"><button onclick="window.print()" style="background:#0f172a;color:#fbbf24;font-weight:900;font-size:15px;padding:10px 20px;border-radius:10px;border:0;cursor:pointer;">🖨️ הדפס / שמור כ-PDF</button><button onclick="window.close()" style="background:#e2e8f0;padding:10px 18px;border-radius:10px;border:0;font-weight:700;font-size:15px;cursor:pointer;">סגור חלון</button></div>' +
         reportBodyHtml +
         '</body></html>';
