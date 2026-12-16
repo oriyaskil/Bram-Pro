@@ -2567,22 +2567,34 @@ function saveRedoReasonModal() {
       const t = allProjectTasks.find(item => item.rowNum === rowNum);
       if (!t) return;
 
+      const ICONS = {
+        clipboard: String.fromCodePoint(0x1F4CB),
+        house:     String.fromCodePoint(0x1F3E0),
+        wrench:    String.fromCodePoint(0x1F527),
+        memo:      String.fromCodePoint(0x1F4DD),
+        worker:    String.fromCodePoint(0x1F477),
+        pin:       String.fromCodePoint(0x1F4CC),
+        speech:    String.fromCodePoint(0x1F4AC),
+        frame:     String.fromCodePoint(0x1F5BC),
+        camera:    String.fromCodePoint(0x1F4F7)
+      };
+
       const defaultSupTxt = (t.status === "בוצע") ? "ממתין לאישור פיקוח" : "ממתין לביצוע";
       let textMsg = [
-        "📋 דיווח רג'קט • פרויקט " + currentProject,
-        "🏠 בית/אזור: " + (t.house || "כללי"),
-        "🔧 נושא: " + (t.subject || "-"),
-        "📝 פירוט הליקוי: " + (t.notes || "-"),
-        "👷 אחראי לביצוע: " + (t.assignee || "לא שויך"),
-        "📌 סטטוס: " + (t.status || "לביצוע") + " (" + (t.supervision || defaultSupTxt) + ")"
+        ICONS.clipboard + " דיווח רג'קט • פרויקט " + currentProject,
+        ICONS.house + " בית/אזור: " + (t.house || "כללי"),
+        ICONS.wrench + " נושא: " + (t.subject || "-"),
+        ICONS.memo + " פירוט הליקוי: " + (t.notes || "-"),
+        ICONS.worker + " אחראי לביצוע: " + (t.assignee || "לא שויך"),
+        ICONS.pin + " סטטוס: " + (t.status || "לביצוע") + " (" + (t.supervision || defaultSupTxt) + ")"
       ];
       
       if (t.postNotes) {
-        textMsg.push("💬 הערת פיקוח: " + t.postNotes);
+        textMsg.push(ICONS.speech + " הערת פיקוח: " + t.postNotes);
       }
       
       if (t.photoData && t.photoData.startsWith("http")) {
-        textMsg.push("🖼️ תמונה: " + t.photoData);
+        textMsg.push(ICONS.frame + " תמונה: " + t.photoData);
       }
 
       const fullText = textMsg.join("\n");
@@ -2600,11 +2612,11 @@ function saveRedoReasonModal() {
       }
 
       // ניקוי מפריד " | " בין קישורים בטקסט כדי שכל קישור יהיה לחיץ בוואטסאפ
-      const cleanFullText = String(fullText || "").replace(/\s*\|\s*(https?:\/\/)/g, "\n📷 $1");
+      const cleanFullText = String(fullText || "").replace(/\s*\|\s*(https?:\/\/)/g, "\n" + ICONS.camera + " $1");
 
-      // במחשב (או כשאין תמונה) - פתיחה ישירה של וואטסאפ ללא חלונית השיתוף של Windows
+      // במחשב (או כשאין תמונה) - פתיחה ישירה של וואטסאפ ללא הפניית wa.me שמשבשת אמוג'ים וירידות שורה
       if (!isMobile || photoUrls.length === 0) {
-        const waUrl = "https://wa.me/?text=" + encodeURIComponent(cleanFullText);
+        const waUrl = "https://api.whatsapp.com/send?text=" + encodeURIComponent(cleanFullText);
         window.open(waUrl, "_blank");
         return;
       }
@@ -2636,7 +2648,7 @@ function saveRedoReasonModal() {
         }
       }
 
-      const waUrl = "https://wa.me/?text=" + encodeURIComponent(cleanFullText);
+      const waUrl = "https://api.whatsapp.com/send?text=" + encodeURIComponent(cleanFullText);
       window.open(waUrl, "_blank");
     }
 
