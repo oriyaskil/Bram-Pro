@@ -4773,7 +4773,7 @@ function loadAdminProjectsDetails() {
         '</div>' +
       '</div>';
 
-      // איסוף השלבים ומיון לפי תאריך בסדר עולה
+      // איסוף השלבים ומיון: בביצוע ראשון, אחריו תאריכים בסדר עולה, ובסוף שבוצעו
       const itemsToRender = [];
       for (let i = 0; i < milestones.length; i++) {
         const m = milestones[i];
@@ -4784,6 +4784,7 @@ function loadAdminProjectsDetails() {
         if (hideDone && st.type === 'done') continue;
 
         const isDone = (st.type === 'done');
+        const isInProgress = !isDone && (String(rawVal || "").includes("בביצוע") || st.type === 'in_progress' || st.type === 'doing');
         const ts = getScheduleCellSortTimestamp(rawVal);
 
         itemsToRender.push({
@@ -4791,11 +4792,13 @@ function loadAdminProjectsDetails() {
           milestone: m,
           rawVal: rawVal,
           isDone: isDone,
-          sortTime: isDone ? (Infinity - 1) : ts // שלבים פתוחים עם תאריך יופיעו ראשונים בסדר עולה
+          isInProgress: isInProgress,
+          sortTime: isDone ? (Infinity - 1) : ts
         });
       }
 
       itemsToRender.sort(function(a, b) {
+        if (a.isInProgress !== b.isInProgress) return a.isInProgress ? -1 : 1;
         if (a.isDone !== b.isDone) return a.isDone ? 1 : -1;
         if (a.sortTime !== b.sortTime) return a.sortTime - b.sortTime;
         return a.origNum - b.origNum;
@@ -4809,15 +4812,31 @@ function loadAdminProjectsDetails() {
         const rawVal = item.rawVal;
         const isDoneV = isCellDoneV(rawVal);
 
-        html += '<div class="p-3 sm:p-3.5 flex items-center justify-between gap-2 hover:bg-slate-50 transition">' +
+        const rowClass = item.isInProgress
+          ? 'p-3 sm:p-3.5 flex items-center justify-between gap-2 bg-orange-50/95 border-r-4 border-r-orange-500 hover:bg-orange-100/80 transition'
+          : 'p-3 sm:p-3.5 flex items-center justify-between gap-2 hover:bg-slate-50 transition';
+
+        const numBadgeClass = item.isInProgress
+          ? 'bg-orange-500 text-white font-black text-xs w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 shadow-sm'
+          : 'bg-slate-100 text-slate-700 font-black text-xs w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5';
+
+        const titleClass = item.isInProgress
+          ? 'font-black text-xs sm:text-sm text-orange-950 leading-snug break-words'
+          : 'font-black text-xs sm:text-sm text-slate-900 leading-snug break-words';
+
+        const selectWrapClass = item.isInProgress
+          ? 'flex items-center gap-2 shrink-0 [&_select]:!bg-orange-100 [&_select]:!border-orange-400 [&_select]:!text-orange-950 [&_select]:!font-black'
+          : 'flex items-center gap-2 shrink-0';
+
+        html += '<div class="' + rowClass + '">' +
           '<div class="flex items-start gap-2.5 min-w-0 flex-1">' +
-            '<span class="bg-slate-100 text-slate-700 font-black text-xs w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5">' + item.origNum + '</span>' +
+            '<span class="' + numBadgeClass + '">' + item.origNum + '</span>' +
             '<div class="min-w-0 flex-1">' +
-              '<div class="font-black text-xs sm:text-sm text-slate-900 leading-snug break-words">' + escapeHtml(m.name) + '</div>' +
+              '<div class="' + titleClass + '">' + escapeHtml(m.name) + '</div>' +
               (isDoneV ? '<div class="text-[11px] font-black text-emerald-700 mt-0.5">✓ ' + escapeHtml(formatDoneDisplayText(rawVal)) + '</div>' : '') +
             '</div>' +
           '</div>' +
-          '<div class="flex items-center gap-2 shrink-0">' +
+          '<div class="' + selectWrapClass + '">' +
             buildScheduleStatusSelectHtml(houseObj.rowNum, m.colIndex, rawVal) +
           '</div>' +
         '</div>';
