@@ -7880,9 +7880,6 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
         } else if (gisMapInstance) {
           setTimeout(function() {
             gisMapInstance.invalidateSize();
-            if (typeof window.syncGisRegectsFromMainApp === "function") {
-              window.syncGisRegectsFromMainApp();
-            }
           }, 150);
         }
       });
@@ -7999,11 +7996,10 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
             '</div>' +
 
             '<div id="gis-sidebar-body" class="flex flex-col flex-1 min-h-0 overflow-hidden">' +
-              '<div class="grid grid-cols-4 border-b border-slate-800 bg-slate-950/70 text-xs font-bold shrink-0">' +
+              '<div class="grid grid-cols-3 border-b border-slate-800 bg-slate-950/70 text-xs font-bold shrink-0">' +
                 '<button type="button" data-gistab="layers" class="gis-tab-btn py-2.5 text-sky-400 border-b-2 border-sky-400 flex items-center justify-center gap-1"><span>שכבות (<span id="gis-layers-count-badge">0</span>)</span></button>' +
                 '<button type="button" data-gistab="settings" class="gis-tab-btn py-2.5 text-slate-400 border-b-2 border-transparent flex items-center justify-center gap-1"><span>קו ונקודות</span></button>' +
                 '<button type="button" data-gistab="basemap" class="gis-tab-btn py-2.5 text-slate-400 border-b-2 border-transparent flex items-center justify-center gap-1"><span>תצ"א וכיול</span></button>' +
-                '<button type="button" data-gistab="regects" class="gis-tab-btn py-2.5 text-slate-400 border-b-2 border-transparent flex items-center justify-center gap-1"><span>רג\'קטים (<span id="gis-regects-count-badge">0</span>)</span></button>' +
               '</div>' +
 
               '<input id="gis-file-upload" type="file" accept=".dxf,.kml,.geojson,.json,application/vnd.google-earth.kml+xml" multiple class="hidden">' +
@@ -8109,18 +8105,7 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
                 '</div>' +
               '</div>' +
 
-              '<div id="gis-tab-regects" class="gis-tab-content hidden flex-1 overflow-y-auto p-3 space-y-3">' +
-                '<div class="bg-rose-950/30 p-2.5 rounded-xl border border-rose-500/40 space-y-1.5">' +
-                  '<div class="flex items-center justify-between"><span class="text-rose-300 font-bold text-xs">דיווח רג\'קט על תשתית</span><button type="button" id="gis-btn-pick-regect-on-map" class="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-xs font-bold shadow">+ דקור רג\'קט במפה</button></div>' +
-                  '<p class="text-[11px] text-slate-300">לחיצה על קו במפה מאפשרת פתיחת רג\'קט ישירות לגיליון הפרויקט.</p>' +
-                '</div>' +
-                '<div class="flex items-center justify-between gap-2">' +
-                  '<button type="button" id="gis-btn-sync-app-regects" class="flex-1 py-1.5 px-2 rounded-lg bg-emerald-600 text-white font-semibold text-xs">סנכרן רג\'קטים מהפרויקט</button>' +
-                  '<label class="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer"><input id="gis-toggle-regects-layer" type="checkbox" checked class="rounded accent-rose-500 w-3.5 h-3.5"><span>הצג סיכות</span></label>' +
-                '</div>' +
-                '<div id="gis-regects-list-container" class="space-y-1.5 max-h-[34vh] overflow-y-auto pr-0.5"></div>' +
               '</div>' +
-            '</div>' +
           '</aside>' +
 
           '<div id="gis-floating-btns" class="absolute top-3 left-3 z-20 flex flex-col gap-2">' +
@@ -8145,34 +8130,9 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
             '<button type="button" id="gis-mob-open-layers-btn" class="flex-1 py-2 rounded-xl bg-sky-600 text-white font-black text-xs flex items-center justify-center gap-1.5 shadow">' +
               '<i class="fa-solid fa-layer-group"></i><span>שכבות וכלים (<span id="gis-mob-layers-count">0</span>)</span>' +
             '</button>' +
-            '<button type="button" id="gis-mob-pick-regect-btn" class="py-2 px-3 rounded-xl bg-rose-600 text-white font-black text-xs flex items-center justify-center gap-1 shadow">' +
-              '<span>+ רג\'קט</span>' +
-            '</button>' +
             '<button type="button" id="gis-mob-fit-btn" class="py-2 px-3 rounded-xl bg-slate-800 text-amber-400 border border-slate-700 font-black text-xs">' +
               '🎯 מרכוז' +
             '</button>' +
-          '</div>' +
-
-          '<div id="gis-regect-modal" class="fixed inset-0 z-50 hidden bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">' +
-            '<div class="glass-panel w-full max-w-md rounded-2xl border border-rose-500/40 shadow-2xl overflow-hidden flex flex-col">' +
-              '<div class="p-3.5 border-b border-slate-800 flex items-center justify-between bg-slate-900/90">' +
-                '<div><h3 class="font-bold text-white text-sm">פתיחת רג\'קט תשתית חדש</h3><p id="gis-regect-modal-coords" class="text-[11px] font-mono-code text-amber-300">ITM X: 0, Y: 0</p></div>' +
-                '<button type="button" id="gis-btn-close-regect-modal" class="text-slate-400 hover:text-white w-8 h-8 rounded-lg bg-slate-800 flex items-center justify-center">✕</button>' +
-              '</div>' +
-              '<form id="gis-regect-form" class="p-4 space-y-3 text-xs">' +
-                '<div><label class="block text-slate-300 font-semibold mb-1">שכבת תשתית / מערכת:</label><input id="gis-regect-input-layer" type="text" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white"></div>' +
-                '<div class="grid grid-cols-2 gap-2.5">' +
-                  '<div><label class="block text-slate-300 font-semibold mb-1">סטטוס:</label><select id="gis-regect-input-status" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-white"><option value="פתוח">פתוח</option><option value="בטיפול">בטיפול</option><option value="בוצע">בוצע</option></select></div>' +
-                  '<div><label class="block text-slate-300 font-semibold mb-1">דחיפות:</label><select id="gis-regect-input-urgency" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-white"><option value="רגיל">רגיל</option><option value="דחוף">דחוף</option><option value="בטיחותי">בטיחותי</option></select></div>' +
-                '</div>' +
-                '<div><label class="block text-slate-300 font-semibold mb-1">תיאור הרג\'קט:</label><textarea id="gis-regect-input-desc" rows="3" required class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white"></textarea></div>' +
-                '<div><label class="block text-slate-300 font-semibold mb-1">אחראי / מדווח:</label><input id="gis-regect-input-reporter" type="text" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white"></div>' +
-                '<div class="pt-2 flex items-center justify-end gap-2">' +
-                  '<button type="button" id="gis-btn-cancel-regect" class="px-3 py-2 rounded-xl bg-slate-800 text-slate-300 font-semibold">ביטול</button>' +
-                  '<button type="submit" class="px-4 py-2 rounded-xl bg-rose-600 text-white font-bold shadow-lg">שמור במפה ובשיטס</button>' +
-                '</div>' +
-              '</form>' +
-            '</div>' +
           '</div>' +
         '</div>';
 
@@ -8590,7 +8550,6 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
       function createFeaturePopupHtml(meta) {
         var safeLayer = escapeHtml(meta.layer || '');
         var safeTitle = escapeHtml(meta.title || '');
-        var safeLayerAttr = encodeURIComponent(meta.layer || 'תשתית');
         return '<div class="min-w-[210px] space-y-1.5">' +
           '<div class="flex items-center justify-between border-b border-slate-700 pb-1">' +
             '<span class="font-bold text-sm text-white">' + safeTitle + '</span>' +
@@ -8602,11 +8561,6 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
             (meta.extra ? '<div><span class="text-slate-400">פרטים:</span> <span>' + escapeHtml(meta.extra) + '</span></div>' : '') +
             '<div class="pt-1 border-t border-slate-800/80 flex items-center justify-between text-[11px]">' +
               '<span class="text-slate-400">ITM:</span><span class="font-mono-code text-amber-300">' + meta.itmX + ', ' + meta.itmY + '</span>' +
-            '</div>' +
-            '<div class="pt-2">' +
-              '<button type="button" onclick="window.openGisRegectModalFromFeature(\'' + safeLayerAttr + '\', ' + Number(meta.itmX) + ', ' + Number(meta.itmY) + ')" class="w-full py-1.5 px-2.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs shadow">' +
-                '+ פתח רג\'קט לתשתית זו' +
-              '</button>' +
             '</div>' +
           '</div>' +
         '</div>';
@@ -8635,94 +8589,15 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
       }
 
       window.syncGisRegectsFromMainApp = function() {
-        if (typeof allProjectTasks === "undefined" || !Array.isArray(allProjectTasks)) return;
-        var appItems = [];
-        allProjectTasks.forEach(function(t) {
-          if (!t.locationCoords) return;
-          var parts = String(t.locationCoords).split(",");
-          if (parts.length < 2) return;
-          var lat = parseFloat(parts[0].trim());
-          var lng = parseFloat(parts[1].trim());
-          if (isNaN(lat) || isNaN(lng)) return;
-          var itm = latLngToItm(lat, lng);
-          appItems.push({
-            fromMainApp: true,
-            rowNum: t.rowNum,
-            date: t.createdAt || "",
-            layer: (t.house && t.house !== "כללי" ? ("בית " + t.house + " - ") : "") + (t.subject || "רג'קט"),
-            status: (t.supervision && t.supervision.indexOf("אישור ביצוע") !== -1) ? "בוצע" : (t.status === "בוצע" ? "בטיפול" : "פתוח"),
-            urgency: (t.supervision && t.supervision.indexOf("לביצוע חוזר") !== -1) ? "דחוף" : "רגיל",
-            description: t.notes || "",
-            reporter: t.assignee || "",
-            itmX: itm.x.toFixed(1),
-            itmY: itm.y.toFixed(1),
-            lat: lat,
-            lng: lng
-          });
-        });
-        var localOnly = regectsList.filter(function(r) { return !r.fromMainApp; });
-        regectsList = appItems.concat(localOnly);
-        renderRegectsOnMapAndList();
+        if (typeof regectsLayerGroup !== "undefined" && regectsLayerGroup) {
+          regectsLayerGroup.clearLayers();
+        }
       };
 
       function renderRegectsOnMapAndList() {
-        regectsLayerGroup.clearLayers();
-        var listEl = document.getElementById('gis-regects-list-container');
-        var badgeEl = document.getElementById('gis-regects-count-badge');
-        if (badgeEl) badgeEl.textContent = regectsList.length;
-        if (!listEl) return;
-        listEl.innerHTML = '';
-
-        if (regectsList.length === 0) {
-          listEl.innerHTML = '<div class="text-center py-4 px-3 text-slate-400 text-xs bg-slate-900/40 rounded-xl border border-slate-800/80">אין רג\'קטים רשומים במפה.</div>';
-          return;
+        if (typeof regectsLayerGroup !== "undefined" && regectsLayerGroup) {
+          regectsLayerGroup.clearLayers();
         }
-
-        regectsList.forEach(function(item, idx) {
-          var latlng = (item.lat && item.lng) ? [Number(item.lat), Number(item.lng)] : itmToLatLng(Number(item.itmX), Number(item.itmY));
-          var statusColor = item.status === 'בוצע' ? '#22c55e' : (item.status === 'בטיפול' ? '#eab308' : '#ef4444');
-
-          if (latlng) {
-            var marker = L.marker(latlng, {
-              icon: L.divIcon({
-                className: '',
-                html: '<div style="background:' + statusColor + ';width:24px;height:24px;border-radius:9999px;border:2px solid #fff;display:flex;align-items:center;justify-content:center;box-shadow:0 3px 10px rgba(0,0,0,0.6);color:#fff;font-size:11px;font-weight:700;">!</div>',
-                iconSize: [24, 24],
-                iconAnchor: [12, 12]
-              })
-            });
-            marker.bindPopup(
-              '<div class="min-w-[200px] space-y-1 text-xs">' +
-                '<div class="flex items-center justify-between border-b border-slate-700 pb-1">' +
-                  '<span class="font-bold text-rose-400">רג\'קט #' + (item.rowNum || (idx + 1)) + ' (' + escapeHtml(item.status || 'פתוח') + ')</span>' +
-                  '<span class="text-[10px] text-slate-400">' + escapeHtml(item.date || '') + '</span>' +
-                '</div>' +
-                '<div><span class="text-slate-400">תשתית:</span> <b class="text-sky-300">' + escapeHtml(item.layer || '') + '</b></div>' +
-                '<div><span class="text-slate-400">תיאור:</span> <span class="text-white">' + escapeHtml(item.description || '') + '</span></div>' +
-                '<div class="pt-1 border-t border-slate-800 text-[10px] font-mono-code text-amber-300">ITM: ' + item.itmX + ', ' + item.itmY + '</div>' +
-              '</div>'
-            );
-            marker.addTo(regectsLayerGroup);
-          }
-
-          var card = document.createElement('div');
-          card.className = 'p-2 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-2 text-xs cursor-pointer';
-          card.innerHTML =
-            '<div class="min-w-0 flex-1">' +
-              '<div class="flex items-center gap-1.5">' +
-                '<span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:' + statusColor + '"></span>' +
-                '<span class="font-bold text-white truncate">' + escapeHtml(item.description || 'ללא תיאור') + '</span>' +
-              '</div>' +
-              '<div class="text-[10px] text-slate-400 truncate">' + escapeHtml(item.layer || '') + ' • ITM: ' + item.itmX + ', ' + item.itmY + '</div>' +
-            '</div>';
-          card.addEventListener('click', function() {
-            if (latlng) {
-              map.setView(latlng, 20);
-              if (window.innerWidth <= 768) setSidebarOpenState(false);
-            }
-          });
-          listEl.appendChild(card);
-        });
       }
 
       function rebuildMapFromEntities(zoomToBounds) {
@@ -9509,11 +9384,6 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
       document.getElementById('gis-sidebar-header').addEventListener('click', function() { setSidebarOpenState(!sidebarOpen); });
       document.getElementById('gis-mob-open-layers-btn').addEventListener('click', function() { setSidebarOpenState(!sidebarOpen); });
       document.getElementById('gis-mob-fit-btn').addEventListener('click', function() { rebuildMapFromEntities(true); });
-      document.getElementById('gis-mob-pick-regect-btn').addEventListener('click', function() {
-        pickingRegectLocationMode = true;
-        setSidebarOpenState(false);
-        showToast('לחץ על נקודה במפה לפתיחת רג\'קט');
-      });
 
       var elTopSave = document.getElementById('gis-top-save-btn');
       if (elTopSave) elTopSave.addEventListener('click', function() { saveGisStateEverywhere(true); });
@@ -9561,7 +9431,7 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
             b.classList.add('text-slate-400', 'border-transparent');
           });
           btn.classList.add('text-sky-400', 'border-sky-400');
-          ['layers', 'settings', 'basemap', 'regects'].forEach(function(k) {
+          ['layers', 'settings', 'basemap'].forEach(function(k) {
             document.getElementById('gis-tab-' + k).classList.toggle('hidden', k !== target);
           });
         });
@@ -9684,12 +9554,6 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
       });
 
       map.on('click', function(e) {
-        if (pickingRegectLocationMode) {
-          pickingRegectLocationMode = false;
-          var itm = latLngToItm(e.latlng.lat, e.latlng.lng);
-          openNewRegectModal({ layer: 'תשתית שטח כללית', itmX: itm.x.toFixed(1), itmY: itm.y.toFixed(1), lat: e.latlng.lat, lng: e.latlng.lng });
-          return;
-        }
         if (!measureActive) return;
         measurePoints.push(e.latlng);
         L.circleMarker(e.latlng, { radius: 5, color: '#0f172a', weight: 2, fillColor: '#fbbf24', fillOpacity: 1 }).addTo(measureLayerGroup);
@@ -9724,73 +9588,6 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
 
       document.getElementById('gis-btn-export-geojson').addEventListener('click', exportGeoJsonFile);
       document.getElementById('gis-btn-load-demo').addEventListener('click', function() { loadBaramDemoInfrastructure(); });
-
-      document.getElementById('gis-btn-pick-regect-on-map').addEventListener('click', function() {
-        pickingRegectLocationMode = true;
-        if (window.innerWidth <= 768) setSidebarOpenState(false);
-        showToast('לחץ על נקודה במפה לפתיחת רג\'קט');
-      });
-      document.getElementById('gis-btn-close-regect-modal').addEventListener('click', function() { document.getElementById('gis-regect-modal').classList.add('hidden'); });
-      document.getElementById('gis-btn-cancel-regect').addEventListener('click', function() { document.getElementById('gis-regect-modal').classList.add('hidden'); });
-      document.getElementById('gis-btn-sync-app-regects').addEventListener('click', function() {
-        window.syncGisRegectsFromMainApp();
-        showToast('הרג\'קטים סונכרנו מהפרויקט!');
-      });
-
-      document.getElementById('gis-toggle-regects-layer').addEventListener('change', function(e) {
-        if (e.target.checked) regectsLayerGroup.addTo(map);
-        else map.removeLayer(regectsLayerGroup);
-      });
-
-      document.getElementById('gis-regect-form').addEventListener('submit', function(e) {
-        e.preventDefault();
-        if (!pendingRegectCoords) return;
-        var newRegect = {
-          date: new Date().toLocaleDateString('he-IL'),
-          layer: document.getElementById('gis-regect-input-layer').value.trim() || 'תשתיות',
-          status: document.getElementById('gis-regect-input-status').value,
-          urgency: document.getElementById('gis-regect-input-urgency').value,
-          description: document.getElementById('gis-regect-input-desc').value.trim(),
-          reporter: document.getElementById('gis-regect-input-reporter').value.trim(),
-          itmX: pendingRegectCoords.itmX,
-          itmY: pendingRegectCoords.itmY,
-          lat: pendingRegectCoords.lat,
-          lng: pendingRegectCoords.lng
-        };
-
-        regectsList.unshift(newRegect);
-        renderRegectsOnMapAndList();
-        document.getElementById('gis-regect-modal').classList.add('hidden');
-
-        if (currentProject && typeof google !== "undefined" && google.script && google.script.run) {
-          var coordsStr = Number(newRegect.lat).toFixed(6) + ", " + Number(newRegect.lng).toFixed(6);
-          var payload = {
-            house: "כללי",
-            subject: newRegect.layer,
-            notes: newRegect.description + " [GIS ITM: " + newRegect.itmX + ", " + newRegect.itmY + "]",
-            assignee: newRegect.reporter,
-            status: newRegect.status === "בוצע" ? "בוצע" : "לביצוע",
-            supervision: newRegect.status === "בוצע" ? "ממתין לאישור פיקוח" : "ממתין לביצוע",
-            photoData: "",
-            locationCoords: coordsStr
-          };
-          google.script.run
-            .withSuccessHandler(function(res) {
-              if (res && res.success) {
-                allProjectTasks.push({
-                  rowNum: res.rowNum, house: payload.house, subject: payload.subject,
-                  notes: payload.notes, assignee: payload.assignee, status: payload.status,
-                  supervision: payload.supervision, createdAt: newRegect.date, updatedAt: res.updatedAt || newRegect.date,
-                  postNotes: "", photoData: "", locationCoords: coordsStr, isArchived: false
-                });
-                showToast('הרג\'קט נשמר במפה ובגיליון הפרויקט (שורה ' + res.rowNum + ')!');
-              }
-            })
-            .addNewTask(currentProject, payload, localStorage.getItem("baram_session_token") || "");
-        } else {
-          showToast('הרג\'קט נשמר במפה!');
-        }
-      });
 
       function showToast(message) {
         var container = document.getElementById('gis-toast-container');
