@@ -12540,6 +12540,242 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
         }
       };
     })();
+    // =========================================================================
+    // הפיכת שורת הכפתורים העליונה לקרוסלה מעגלית ידנית (ימינה ושמאלה)
+    // =========================================================================
+    (function initBaramCircularTopBars() {
+      if (document.getElementById('baramCircularBarStyles')) return;
+
+      var style = document.createElement('style');
+      style.id = 'baramCircularBarStyles';
+      style.textContent = [
+        '.bcar-track {',
+        '  display: flex !important;',
+        '  flex-direction: row !important;',
+        '  flex-wrap: nowrap !important;',
+        '  align-items: center !important;',
+        '  overflow-x: auto !important;',
+        '  overflow-y: hidden !important;',
+        '  direction: ltr !important;',
+        '  scroll-behavior: auto !important;',
+        '  -webkit-overflow-scrolling: touch;',
+        '  scrollbar-width: none;',
+        '  width: 100% !important;',
+        '  max-width: 100% !important;',
+        '  min-width: 0 !important;',
+        '  padding: 2px 0 !important;',
+        '  gap: 0 !important;',
+        '  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%);',
+        '  mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%);',
+        '}',
+        '.bcar-track::-webkit-scrollbar { display: none; }',
+        '.bcar-track.bcar-no-loop {',
+        '  justify-content: center !important;',
+        '  -webkit-mask-image: none;',
+        '  mask-image: none;',
+        '}',
+        '.bcar-group {',
+        '  display: flex !important;',
+        '  flex-direction: row !important;',
+        '  flex-wrap: nowrap !important;',
+        '  align-items: center !important;',
+        '  direction: rtl !important;',
+        '  flex-shrink: 0 !important;',
+        '  gap: 8px !important;',
+        '  padding-right: 8px !important;',
+        '  box-sizing: border-box !important;',
+        '}',
+        '.bcar-group > * {',
+        '  flex-shrink: 0 !important;',
+        '  white-space: nowrap !important;',
+        '}'
+      ].join('\n');
+      document.head.appendChild(style);
+
+      function stripIdsAndForwardClicks(cloneRoot, origRoot) {
+        if (cloneRoot.id) cloneRoot.removeAttribute('id');
+        cloneRoot.removeAttribute('onclick');
+        cloneRoot.setAttribute('aria-hidden', 'true');
+        cloneRoot.setAttribute('tabindex', '-1');
+
+        var origInteractive = [];
+        if (origRoot.matches && origRoot.matches('button, a, label')) {
+          origInteractive.push(origRoot);
+        }
+        origRoot.querySelectorAll('button, a, label').forEach(function(el) { origInteractive.push(el); });
+
+        var cloneInteractive = [];
+        if (cloneRoot.matches && cloneRoot.matches('button, a, label')) {
+          cloneInteractive.push(cloneRoot);
+        }
+        cloneRoot.querySelectorAll('button, a, label').forEach(function(el) { cloneInteractive.push(el); });
+
+        cloneRoot.querySelectorAll('[id]').forEach(function(el) { el.removeAttribute('id'); });
+        cloneRoot.querySelectorAll('[onclick]').forEach(function(el) { el.removeAttribute('onclick'); });
+
+        cloneInteractive.forEach(function(cEl, idx) {
+          cEl.setAttribute('tabindex', '-1');
+          cEl.addEventListener('click', function(e) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (origInteractive[idx]) origInteractive[idx].click();
+          });
+        });
+
+        if (cloneInteractive.length === 0) {
+          cloneRoot.addEventListener('click', function(e) {
+            e.preventDefault();
+            e.stopPropagation();
+            origRoot.click();
+          });
+        }
+      }
+
+      function makeBarCircular(bar) {
+        if (!bar || bar.dataset.bcarReady === '1') return;
+        var origChildren = Array.prototype.slice.call(bar.children);
+        if (origChildren.length < 2 || origChildren.length > 12) return;
+
+        // בטיחות: לא משנים מיכל שמכיל כותרות או חלקי מסך גדולים
+        var looksLikeButtonRow = origChildren.every(function(el) {
+          return ['BUTTON', 'A', 'LABEL', 'DIV', 'SPAN'].indexOf(el.tagName) !== -1;
+        });
+        if (!looksLikeButtonRow) return;
+
+        bar.dataset.bcarReady = '1';
+        bar.classList.add('bcar-track');
+
+        var leftClone = document.createElement('div');
+        var realGroup = document.createElement('div');
+        var rightClone = document.createElement('div');
+        leftClone.className = 'bcar-group';
+        realGroup.className = 'bcar-group';
+        rightClone.className = 'bcar-group';
+
+        origChildren.forEach(function(el) { realGroup.appendChild(el); });
+        bar.appendChild(leftClone);
+        bar.appendChild(realGroup);
+        bar.appendChild(rightClone);
+
+        var dragMoved = false;
+        var syncTimer = null;
+
+        function rebuildClones() {
+          leftClone.innerHTML = '';
+          rightClone.innerHTML = '';
+          Array.prototype.slice.call(realGroup.children).forEach(function(orig) {
+            var c1 = orig.cloneNode(true);
+            var c2 = orig.cloneNode(true);
+            stripIdsAndForwardClicks(c1, orig);
+            stripIdsAndForwardClicks(c2, orig);
+            leftClone.appendChild(c1);
+            rightClone.appendChild(c2);
+          });
+          updateLayout();
+        }
+
+        function updateLayout() {
+          var cw = bar.clientWidth;
+          var W = realGroup.getBoundingClientRect().width;
+          if (!cw || !W) return;
+
+          if (W <= cw + 2) {
+            bar.classList.add('bcar-no-loop');
+            leftClone.style.display = 'none';
+            rightClone.style.display = 'none';
+            bar.scrollLeft = 0;
+            bar.dataset.bcarPositioned = '';
+            return;
+          }
+
+          bar.classList.remove('bcar-no-loop');
+          leftClone.style.display = '';
+          rightClone.style.display = '';
+
+          if (bar.dataset.bcarPositioned !== '1') {
+            // פתיחה בצד ימין (הגדרות, GIS, ישיבות, דוח) כמו בתצוגה העברית הרגילה
+            bar.scrollLeft = Math.max(0, 2 * W - cw);
+            bar.dataset.bcarPositioned = '1';
+          }
+        }
+
+        // שמירה על מעגליות אינסופית בשני הכיוונים
+        var ticking = false;
+        bar.addEventListener('scroll', function() {
+          if (bar.classList.contains('bcar-no-loop') || ticking) return;
+          ticking = true;
+          requestAnimationFrame(function() {
+            ticking = false;
+            var W = realGroup.getBoundingClientRect().width;
+            if (!W || W <= bar.clientWidth) return;
+            var sl = bar.scrollLeft;
+            if (sl < W * 0.5) {
+              bar.scrollLeft = sl + W;
+            } else if (sl > W * 1.5) {
+              bar.scrollLeft = sl - W;
+            }
+          });
+        }, { passive: true });
+
+        // תמיכה בגרירה בעכבר גם במחשב (במובייל הגלילה טבעית באצבע)
+        var isDown = false, startX = 0, startScroll = 0;
+        bar.addEventListener('mousedown', function(e) {
+          if (bar.classList.contains('bcar-no-loop')) return;
+          isDown = true;
+          dragMoved = false;
+          startX = e.pageX;
+          startScroll = bar.scrollLeft;
+        });
+        window.addEventListener('mousemove', function(e) {
+          if (!isDown) return;
+          var dx = e.pageX - startX;
+          if (Math.abs(dx) > 6) dragMoved = true;
+          bar.scrollLeft = startScroll - dx;
+        });
+        window.addEventListener('mouseup', function() {
+          if (!isDown) return;
+          isDown = false;
+          setTimeout(function() { dragMoved = false; }, 40);
+        });
+        bar.addEventListener('click', function(e) {
+          if (dragMoved) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        }, true);
+
+        // עדכון אוטומטי כשכפתורים מוזרקים מאוחר (כמו ישיבות/GIS) או כשמשתנה טקסט הקלטה
+        var obs = new MutationObserver(function() {
+          clearTimeout(syncTimer);
+          syncTimer = setTimeout(rebuildClones, 120);
+        });
+        obs.observe(realGroup, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style'] });
+
+        if (window.ResizeObserver) {
+          new ResizeObserver(updateLayout).observe(bar);
+        } else {
+          window.addEventListener('resize', updateLayout);
+        }
+
+        rebuildClones();
+      }
+
+      function attachAll() {
+        var repBtn = document.querySelector('button[onclick="openReportsModal()"]');
+        if (repBtn && repBtn.parentNode) makeBarCircular(repBtn.parentNode);
+
+        var lobbyAdmin = document.getElementById('lobbyAdminBtn');
+        if (lobbyAdmin && lobbyAdmin.parentNode) makeBarCircular(lobbyAdmin.parentNode);
+      }
+
+      // הפעלה אחרי שהזרקות הכפתורים של GIS וישיבות מסתיימות
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', function() { setTimeout(attachAll, 1200); });
+      } else {
+        setTimeout(attachAll, 1200);
+      }
+      setTimeout(attachAll, 2400);
+    })();
 </script>
 </body>
 </html>
