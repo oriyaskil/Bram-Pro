@@ -12422,6 +12422,8 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
         // ארכיון
         function renderArchive() {
           const listEl = document.getElementById('bmtg-arch-list');
+          const role = (typeof currentUser !== 'undefined' && currentUser && currentUser.role) ? String(currentUser.role).trim() : '';
+          const canDeleteMtg = (role === 'מנהל' || role === 'פיקוח');
           const q = searchQ.toLowerCase();
           const filtered = meetingsList.filter(function(m) {
             if (filterProj !== '__ALL__' && m.project !== filterProj) return false;
@@ -12448,7 +12450,7 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
                 (m.pdfDetailedUrl ? '<a href="' + esc(m.pdfDetailedUrl) + '" target="_blank" rel="noopener" class="bg-amber-100 text-amber-900 font-bold py-1.5 px-2.5 rounded-lg">PDF מפורט</a>' : '') +
                 (m.pdfConciseUrl ? '<a href="' + esc(m.pdfConciseUrl) + '" target="_blank" rel="noopener" class="bg-sky-100 text-sky-900 font-bold py-1.5 px-2.5 rounded-lg">PDF מצומצם</a>' : '') +
                 (m.folderUrl ? '<a href="' + esc(m.folderUrl) + '" target="_blank" rel="noopener" class="bg-slate-100 text-slate-800 font-bold py-1.5 px-2.5 rounded-lg">תיקייה</a>' : '') +
-                '<button type="button" data-del-id="' + esc(m.id) + '" class="bg-rose-50 text-rose-700 font-bold py-1.5 px-2.5 rounded-lg">מחק</button>' +
+                (canDeleteMtg ? '<button type="button" data-del-id="' + esc(m.id) + '" class="bg-rose-50 text-rose-700 font-bold py-1.5 px-2.5 rounded-lg">מחק</button>' : '') +
               '</div>' +
             '</div>';
           }).join('');
@@ -12465,13 +12467,33 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
           });
           listEl.querySelectorAll('[data-del-id]').forEach(function(b) {
             b.onclick = async function() {
+              if (!canDeleteMtg) {
+                toast('מחיקת סיכומים מותרת למנהל או פיקוח בלבד.', 'err');
+                return;
+              }
               if (!confirm('למחוק את הסיכום ואת קבצי ה-PDF שלו ב-Drive?')) return;
+              const delId = b.dataset.delId;
+              const token = localStorage.getItem('baram_session_token') || '';
+              b.disabled = true;
               try {
-                await gas('mtgDeleteMeeting', b.dataset.delId);
-                meetingsList = meetingsList.filter(function(x) { return x.id !== b.dataset.delId; });
-                renderArchive(); updatePrevContextHint();
+                await gas('mtgDeleteMeeting', delId, token);
+                meetingsList = meetingsList.filter(function(x) { return x.id !== delId; });
+                if (editingId === delId) {
+                  editingId = null;
+                  currentDoc = {
+                    title: '', date: new Date().toLocaleDateString('he-IL'), location: '', attendees: '',
+                    executiveSummary: '', previousFollowUp: [], topics: [], decisions: [], actionItems: [],
+                    openIssues: [], nextMeeting: { date: '', agenda: '' }
+                  };
+                  renderEditor();
+                }
+                renderArchive();
+                updatePrevContextHint();
                 toast('הסיכום נמחק.', 'info');
-              } catch (e) { toast('שגיאה במחיקה: ' + e.message, 'err'); }
+              } catch (e) {
+                b.disabled = false;
+                toast('שגיאה במחיקה: ' + e.message, 'err');
+              }
             };
           });
         }
