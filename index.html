@@ -11655,6 +11655,869 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
       navigator.serviceWorker.register("./sw.js").catch(function(err) { console.log("SW registration failed:", err); });
     });
   }
+  // =========================================================================
+    // מודול ישיבות ברעם (מהיר, רצף בין ישיבות, מפורט/מצומצם, PDF ודחיפת משימות)
+    // =========================================================================
+    (function initBaramMeetingsSmartModule() {
+      const AUDIO_DB = 'BaramMtgAudioV2';
+      const AUDIO_STORE = 'chunks';
+
+      let initialized = false;
+      let meetingsList = [];
+      let projectFolders = {};
+      let rootFolderUrl = '';
+      let knownProjects = new Set();
+      let editingId = null;
+      let viewMode = 'detailed'; // 'detailed' | 'concise'
+      let filterProj = '__ALL__';
+      let searchQ = '';
+
+      // Recording state
+      let rec = null, stream = null, chunks = [], timer = null, sec = 0, isRec = false;
+      let activeBlob = null, activeMime = 'audio/webm', activeFileName = 'ישיבה.webm';
+
+      function esc(s) {
+        if (typeof escapeHtml === 'function') return escapeHtml(s);
+        return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      }
+
+      function gas(fn) {
+        const args = Array.prototype.slice.call(arguments, 1);
+        return new Promise(function(resolve, reject) {
+          if (typeof google === 'undefined' || !google.script || !google.script.run) {
+            reject(new Error('יש לפתוח דרך קישור Apps Script לחיבור ל-AI ול-Drive.'));
+            return;
+          }
+          const r = google.script.run.withSuccessHandler(resolve).withFailureHandler(function(e) {
+            reject(new Error((e && e.message) || String(e)));
+          });
+          r[fn].apply(r, args);
+        });
+      }
+
+      function toast(msg, type) {
+        const box = document.getElementById('bmtg-toast');
+        if (!box) return;
+        const colors = { ok: 'bg-emerald-700', err: 'bg-rose-700', warn: 'bg-amber-600', info: 'bg-slate-800' };
+        const el = document.createElement('div');
+        el.className = (colors[type] || colors.info) + ' text-white text-xs font-bold px-3.5 py-2.5 rounded-xl shadow-xl border border-white/15';
+        el.textContent = msg;
+        box.appendChild(el);
+        setTimeout(function() { el.remove(); }, 3800);
+      }
+
+      // הזרקת כפתורים בדף הראשי (Lobby) ובתוך פרויקט פעיל
+      function injectButtons() {
+        const lobbyAdmin = document.getElementById('lobbyAdminBtn');
+        if (lobbyAdmin && lobbyAdmin.parentNode && !document.getElementById('lobbyMtgBtn')) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.id = 'lobbyMtgBtn';
+          b.onclick = window.openBaramMeetings;
+          b.className = 'bg-amber-600 hover:bg-amber-500 text-white border border-amber-400/40 px-3 py-2 rounded-xl font-black text-xs sm:text-sm flex items-center gap-1.5 shadow active:scale-95 transition touch-btn';
+          b.innerHTML = '<span>🎙️</span><span>ישיבות</span>';
+          lobbyAdmin.parentNode.insertBefore(b, lobbyAdmin);
+        }
+        const repBtn = document.querySelector('button[onclick="openReportsModal()"]');
+        if (repBtn && repBtn.parentNode && !document.getElementById('headerMtgBtn')) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.id = 'headerMtgBtn';
+          b.onclick = window.openBaramMeetings;
+          b.className = 'bg-amber-600 hover:bg-amber-500 text-white px-2.5 py-2 rounded-xl font-black text-xs sm:text-sm flex items-center gap-1 shadow active:scale-95 transition touch-btn';
+          b.innerHTML = '<span>🎙️</span><span>ישיבות</span>';
+          repBtn.parentNode.insertBefore(b, repBtn);
+        }
+      }
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', injectButtons);
+      else injectButtons();
+      setTimeout(injectButtons, 900);
+
+      // איסוף פרויקטים קיימים מהאפליקציה + מהגיליון
+      function collectProjects() {
+        const s = new Set(knownProjects);
+        if (typeof currentProject !== 'undefined' && currentProject) s.add(String(currentProject).trim());
+        if (typeof allProjects !== 'undefined' && Array.isArray(allProjects)) {
+          allProjects.forEach(function(p) {
+            const n = typeof p === 'string' ? p : (p && (p.name || p.title || p.project));
+            if (n) s.add(String(n).trim());
+          });
+        }
+        meetingsList.forEach(function(m) { if (m.project) s.add(m.project); });
+        s.add('כללי');
+        return Array.from(s).filter(Boolean).sort(function(a, b) { return a.localeCompare(b, 'he'); });
+      }
+
+      function syncProjectDropdowns(prefer) {
+        const projs = collectProjects();
+        const target = prefer || (typeof currentProject !== 'undefined' && currentProject ? String(currentProject).trim() : '') || getProj() || 'כללי';
+
+        const sel = document.getElementById('bmtg-proj-select');
+        if (sel) {
+          sel.innerHTML = projs.map(function(p) { return '<option value="' + esc(p) + '">' + esc(p) + '</option>'; }).join('') +
+            '<option value="__NEW__">+ הוסף פרויקט חדש...</option>';
+          sel.value = projs.indexOf(target) !== -1 ? target : projs[0];
+        }
+        const fSel = document.getElementById('bmtg-filter-proj');
+        if (fSel) {
+          fSel.innerHTML = '<option value="__ALL__">כל הפרויקטים</option>' +
+            projs.map(function(p) { return '<option value="' + esc(p) + '">' + esc(p) + '</option>'; }).join('');
+          fSel.value = (filterProj === '__ALL__' || projs.indexOf(filterProj) !== -1) ? filterProj : '__ALL__';
+        }
+        updatePrevContextHint();
+      }
+
+      function getProj() {
+        const sel = document.getElementById('bmtg-proj-select');
+        return (sel && sel.value && sel.value !== '__NEW__') ? sel.value.trim() : 'כללי';
+      }
+
+      function updatePrevContextHint() {
+        const proj = getProj();
+        const hintEl = document.getElementById('bmtg-prev-hint');
+        if (!hintEl) return;
+        const prev = meetingsList.find(function(m) { return m.project === proj; });
+        if (prev) {
+          const openCnt = (prev.data && prev.data.actionItems) ? prev.data.actionItems.length : 0;
+          hintEl.innerHTML = '🔗 <b>הקשר רציף פעיל:</b> ההפקה תצליב אוטומטית מול "' + esc(prev.title) + '" (' + esc(prev.date) + ', ' + openCnt + ' משימות קודמות).';
+          hintEl.className = 'text-xs bg-emerald-50 text-emerald-900 border border-emerald-200 rounded-xl px-3 py-2';
+        } else {
+          hintEl.innerHTML = 'ℹ️ ישיבה ראשונה מתועדת לפרויקט "' + esc(proj) + '".';
+          hintEl.className = 'text-xs bg-slate-100 text-slate-700 border border-slate-200 rounded-xl px-3 py-2';
+        }
+      }
+
+      // IndexedDB גיבוי חי להקלטה
+      function openDb() {
+        return new Promise(function(res, rej) {
+          const q = indexedDB.open(AUDIO_DB, 1);
+          q.onupgradeneeded = function(e) { e.target.result.createObjectStore(AUDIO_STORE, { keyPath: 'id', autoIncrement: true }); };
+          q.onsuccess = function() { res(q.result); };
+          q.onerror = function() { rej(q.error); };
+        });
+      }
+      function saveChunkDb(b, m) { openDb().then(function(db) { db.transaction(AUDIO_STORE, 'readwrite').objectStore(AUDIO_STORE).add({ b: b, m: m }); }).catch(function() {}); }
+      function clearDb() { openDb().then(function(db) { db.transaction(AUDIO_STORE, 'readwrite').objectStore(AUDIO_STORE).clear(); }).catch(function() {}); }
+      function readDb() {
+        return openDb().then(function(db) {
+          return new Promise(function(res) {
+            const q = db.transaction(AUDIO_STORE, 'readonly').objectStore(AUDIO_STORE).getAll();
+            q.onsuccess = function() { res(q.result || []); };
+            q.onerror = function() { res([]); };
+          });
+        }).catch(function() { return []; });
+      }
+
+      // בניית DOM מבודד ונקי
+      function buildDom() {
+        if (document.getElementById('baramMeetingsModal')) return;
+        const m = document.createElement('div');
+        m.id = 'baramMeetingsModal';
+        m.dir = 'rtl';
+        m.className = 'fixed inset-0 z-[9996] bg-slate-100 hidden flex-col overflow-hidden text-slate-900';
+        m.style.height = '100dvh';
+        m.innerHTML =
+          '<header class="bg-slate-900 text-white px-3 sm:px-4 py-2.5 border-b-4 border-amber-500 flex flex-wrap items-center justify-between gap-2 shrink-0">' +
+            '<div class="flex items-center gap-2 min-w-0">' +
+              '<span class="text-lg">🎙️</span>' +
+              '<h2 class="font-black text-sm sm:text-base text-amber-400 truncate">סיכומי ישיבות</h2>' +
+            '</div>' +
+            '<div class="flex items-center gap-2">' +
+              '<select id="bmtg-proj-select" class="bg-slate-800 text-amber-300 font-black text-xs rounded-xl px-2.5 py-2 border border-slate-700 max-w-[155px] sm:max-w-[210px]"></select>' +
+              '<button type="button" id="bmtg-close" class="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black px-3 py-2 rounded-xl text-xs">🔙 חזרה</button>' +
+            '</div>' +
+          '</header>' +
+
+          '<nav class="bg-white border-b border-slate-200 grid grid-cols-3 shrink-0 text-xs sm:text-sm font-black">' +
+            '<button type="button" data-tab="rec" class="bmtg-tab py-3 border-b-4 border-amber-500 text-slate-900">🎙️ הקלטה / קובץ</button>' +
+            '<button type="button" data-tab="doc" class="bmtg-tab py-3 border-b-4 border-transparent text-slate-500">📄 הסיכום</button>' +
+            '<button type="button" data-tab="arch" class="bmtg-tab py-3 border-b-4 border-transparent text-slate-500">🗂️ ארכיון (<span id="bmtg-cnt">0</span>)</button>' +
+          '</nav>' +
+
+          '<div class="flex-1 overflow-y-auto p-3 sm:p-5" style="-webkit-overflow-scrolling:touch;">' +
+            '<div class="max-w-4xl mx-auto space-y-4 pb-10">' +
+
+              // TAB 1: RECORD / UPLOAD
+              '<div id="bmtg-tab-rec" class="space-y-3">' +
+                '<div id="bmtg-prev-hint" class="text-xs bg-slate-100 text-slate-700 border border-slate-200 rounded-xl px-3 py-2">טוען היסטוריית פרויקט...</div>' +
+                '<div id="bmtg-recover-bar" class="hidden bg-amber-50 border border-amber-400 rounded-xl p-3 flex items-center justify-between gap-2 text-xs">' +
+                  '<span class="font-bold text-amber-900">נמצאה הקלטה שלא עובדה מהפעם הקודמת.</span>' +
+                  '<div class="flex gap-1.5"><button type="button" id="bmtg-recover-yes" class="bg-amber-600 text-white px-3 py-1.5 rounded-lg font-bold">שחזר</button><button type="button" id="bmtg-recover-no" class="bg-white border px-2.5 py-1.5 rounded-lg">מחק</button></div>' +
+                '</div>' +
+
+                '<div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-5 space-y-4">' +
+                  '<div class="flex flex-col sm:flex-row items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-xl p-4">' +
+                    '<div class="flex items-center gap-3">' +
+                      '<button type="button" id="bmtg-rec-btn" class="bg-rose-600 hover:bg-rose-700 text-white font-black px-5 py-3 rounded-xl text-sm shadow active:scale-95 transition">● התחל הקלטה</button>' +
+                      '<span id="bmtg-timer" class="font-mono font-black text-2xl text-slate-800">00:00</span>' +
+                    '</div>' +
+                    '<div class="flex items-center gap-2">' +
+                      '<label class="cursor-pointer bg-slate-800 hover:bg-slate-700 text-white font-bold px-3.5 py-2.5 rounded-xl text-xs shadow">' +
+                        '📂 העלה הקלטה (M4A/MP3)' +
+                        '<input id="bmtg-file-in" type="file" accept="audio/*,.m4a,.mp3,.wav,.webm,.ogg,.aac" class="hidden">' +
+                      '</label>' +
+                    '</div>' +
+                  '</div>' +
+
+                  '<div id="bmtg-audio-box" class="hidden bg-emerald-50 border border-emerald-200 rounded-xl p-3 flex flex-col sm:flex-row items-center gap-2">' +
+                    '<div class="flex-1 w-full"><div class="flex justify-between text-xs font-bold text-emerald-900 mb-1"><span id="bmtg-audio-name" class="truncate"></span><span id="bmtg-audio-size" class="font-mono"></span></div><audio id="bmtg-player" controls class="w-full h-9"></audio></div>' +
+                    '<button type="button" id="bmtg-audio-clear" class="text-xs font-bold text-rose-700 bg-white border border-rose-200 px-3 py-2 rounded-lg">נקה</button>' +
+                  '</div>' +
+
+                  '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">' +
+                    '<input id="bmtg-hint" type="text" placeholder="שמות משתתפים או דגש קצר (אופציונלי, משפר דיוק שמות)" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs sm:text-sm">' +
+                    '<div class="text-[11px] text-slate-500 flex items-center">טיפ שטח: לישיבות ארוכות מומלץ להקליט במקליט הטלפון ולהעלות כאן (עמיד לשיחות נכנסות).</div>' +
+                  '</div>' +
+
+                  '<textarea id="bmtg-raw-notes" rows="3" placeholder="או הדבק/כתוב כאן הערות גולמיות מהישיבה (אפשר גם ללא הקלטה)..." class="w-full rounded-xl border border-slate-300 p-3 text-xs sm:text-sm"></textarea>' +
+
+                  '<button type="button" id="bmtg-run-ai" class="w-full py-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-400 font-black text-sm sm:text-base shadow-md disabled:opacity-50">⚡ הפק סיכום חכם (מפורט + מצומצם)</button>' +
+                  '<div id="bmtg-progress" class="hidden bg-amber-50 border border-amber-300 text-amber-950 rounded-xl p-3 text-xs font-bold text-center"></div>' +
+                '</div>' +
+              '</div>' +
+
+              // TAB 2: DOCUMENT VIEW & EDIT
+              '<div id="bmtg-tab-doc" class="hidden space-y-3">' +
+                '<div class="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm flex flex-wrap items-center justify-between gap-2">' +
+                  '<div class="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200">' +
+                    '<button type="button" id="bmtg-mode-detailed" class="px-3 py-1.5 rounded-lg text-xs font-black bg-slate-900 text-amber-400">מפורט</button>' +
+                    '<button type="button" id="bmtg-mode-concise" class="px-3 py-1.5 rounded-lg text-xs font-bold text-slate-600">מצומצם (עמוד 1)</button>' +
+                  '</div>' +
+                  '<div class="flex flex-wrap items-center gap-1.5">' +
+                    '<button type="button" id="bmtg-save-btn" class="bg-slate-900 hover:bg-slate-800 text-amber-400 font-black px-3.5 py-2 rounded-xl text-xs shadow">💾 שמור PDF בתיקיית הפרויקט</button>' +
+                    '<button type="button" id="bmtg-print-btn" class="bg-amber-500 hover:bg-amber-400 text-slate-950 font-black px-3 py-2 rounded-xl text-xs">🖨️ הדפס / PDF</button>' +
+                    '<button type="button" id="bmtg-wa-pdf-btn" class="bg-emerald-600 hover:bg-emerald-500 text-white font-black px-3 py-2 rounded-xl text-xs">📲 PDF לוואטסאפ</button>' +
+                    '<button type="button" id="bmtg-wa-txt-btn" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 font-bold px-3 py-2 rounded-xl text-xs">📋 העתק טקסט</button>' +
+                  '</div>' +
+                '</div>' +
+
+                '<div id="bmtg-editor-sheet" class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-6 space-y-5"></div>' +
+              '</div>' +
+
+              // TAB 3: ARCHIVE
+              '<div id="bmtg-tab-arch" class="hidden space-y-3">' +
+                '<div class="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm flex flex-wrap items-center gap-2">' +
+                  '<select id="bmtg-filter-proj" class="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-bold"></select>' +
+                  '<input id="bmtg-search" type="search" placeholder="🔍 חפש בסיכומים..." class="flex-1 min-w-[160px] rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs">' +
+                  '<button type="button" id="bmtg-reload-arch" class="bg-indigo-600 text-white font-bold px-3 py-2 rounded-xl text-xs">🔄 רענן</button>' +
+                  '<a id="bmtg-root-link" href="#" target="_blank" rel="noopener" class="hidden bg-slate-800 text-amber-300 font-bold px-3 py-2 rounded-xl text-xs">📁 Drive</a>' +
+                '</div>' +
+                '<div id="bmtg-arch-list" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>' +
+              '</div>' +
+
+            '</div>' +
+          '</div>' +
+          '<div id="bmtg-toast" class="fixed bottom-4 left-4 right-4 sm:right-auto sm:w-80 z-[9999] flex flex-col gap-2 pointer-events-none"></div>';
+
+        document.body.appendChild(m);
+      }
+
+      // -----------------------------------------------------------------------
+      // מנוע תצוגה ועריכה (מסמך אחד -> מפורט / מצומצם)
+      // -----------------------------------------------------------------------
+      let currentDoc = {
+        title: '', date: new Date().toLocaleDateString('he-IL'), location: '', attendees: '',
+        executiveSummary: '', previousFollowUp: [], topics: [], decisions: [], actionItems: [],
+        openIssues: [], nextMeeting: { date: '', agenda: '' }
+      };
+
+      function renderEditor() {
+        const sheet = document.getElementById('bmtg-editor-sheet');
+        if (!sheet) return;
+        const d = currentDoc;
+        const proj = getProj();
+        const isConcise = viewMode === 'concise';
+
+        document.getElementById('bmtg-mode-detailed').className = !isConcise ? 'px-3 py-1.5 rounded-lg text-xs font-black bg-slate-900 text-amber-400' : 'px-3 py-1.5 rounded-lg text-xs font-bold text-slate-600';
+        document.getElementById('bmtg-mode-concise').className = isConcise ? 'px-3 py-1.5 rounded-lg text-xs font-black bg-slate-900 text-amber-400' : 'px-3 py-1.5 rounded-lg text-xs font-bold text-slate-600';
+
+        const statusBadge = function(st) {
+          const s = String(st || '');
+          if (s.indexOf('בוצע') !== -1) return 'bg-emerald-100 text-emerald-800 border-emerald-300';
+          if (s.indexOf('לא נדון') !== -1) return 'bg-rose-100 text-rose-800 border-rose-300';
+          return 'bg-amber-100 text-amber-900 border-amber-300';
+        };
+
+        let html =
+          '<div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b-2 border-slate-900">' +
+            '<div>' +
+              '<div class="text-xs font-bold text-amber-700">פרויקט: ' + esc(proj) + ' | תצוגה: ' + (isConcise ? 'מצומצמת' : 'מפורטת') + '</div>' +
+              '<input id="ed-title" type="text" value="' + esc(d.title) + '" placeholder="כותרת הישיבה" class="font-black text-lg sm:text-xl text-slate-900 w-full bg-transparent border-b border-transparent focus:border-amber-500 focus:outline-none">' +
+            '</div>' +
+            '<div class="flex gap-2 text-xs">' +
+              '<input id="ed-date" type="text" value="' + esc(d.date) + '" placeholder="תאריך" class="w-28 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 font-bold">' +
+              '<input id="ed-loc" type="text" value="' + esc(d.location) + '" placeholder="מיקום" class="w-36 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1">' +
+            '</div>' +
+          '</div>' +
+          '<div><label class="text-xs font-black text-slate-500">משתתפים:</label><input id="ed-att" type="text" value="' + esc(d.attendees) + '" class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 mt-1"></div>' +
+          '<div><label class="text-xs font-black text-slate-500">תקציר מנהלים:</label><textarea id="ed-exec" rows="2" class="w-full text-xs sm:text-sm bg-amber-50/50 border border-amber-200 rounded-xl p-2.5 mt-1">' + esc(d.executiveSummary) + '</textarea></div>';
+
+        // מעקב מישיבה קודמת
+        if (d.previousFollowUp && d.previousFollowUp.length > 0) {
+          html += '<div class="space-y-1.5"><div class="text-sm font-black text-slate-900 border-b border-slate-300 pb-1">מעקב משימות מישיבה קודמת</div>' +
+            '<div class="space-y-1.5">' +
+            d.previousFollowUp.map(function(pf, idx) {
+              return '<div class="flex flex-wrap items-center gap-2 p-2 rounded-xl border bg-slate-50 text-xs">' +
+                '<select data-pf-st="' + idx + '" class="rounded-lg border px-2 py-1 font-black ' + statusBadge(pf.status) + '">' +
+                  '<option value="בוצע"' + (pf.status === 'בוצע' ? ' selected' : '') + '>בוצע</option>' +
+                  '<option value="בטיפול"' + (pf.status === 'בטיפול' ? ' selected' : '') + '>בטיפול</option>' +
+                  '<option value="לא נדון"' + (pf.status === 'לא נדון' ? ' selected' : '') + '>לא נדון</option>' +
+                '</select>' +
+                '<span class="font-bold text-slate-900 flex-1">' + esc(pf.task) + ' <span class="text-slate-500 font-normal">(' + esc(pf.owner || '-') + ')</span></span>' +
+                '<input data-pf-note="' + idx + '" type="text" value="' + esc(pf.note) + '" placeholder="עדכון..." class="w-full sm:w-56 bg-white border border-slate-200 rounded-lg px-2 py-1">' +
+              '</div>';
+            }).join('') + '</div></div>';
+        }
+
+        // נושאים שנדונו (במצב מפורט מציג הכל; במצומצם מציג רק כותרת והחלטה)
+        html += '<div class="space-y-2"><div class="flex justify-between items-center border-b border-slate-300 pb-1"><span class="text-sm font-black text-slate-900">' + (isConcise ? 'עיקרי הדיון' : 'נושאים ופירוט מלא') + '</span><button type="button" id="ed-add-topic" class="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-lg">+ נושא</button></div>' +
+          (d.topics || []).map(function(t, i) {
+            return '<div class="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-1.5 text-xs">' +
+              '<div class="flex gap-2"><input data-tp-title="' + i + '" type="text" value="' + esc(t.topic) + '" placeholder="נושא" class="font-black text-slate-900 flex-1 bg-white border border-slate-200 rounded-lg px-2 py-1"><button type="button" data-del-tp="' + i + '" class="text-rose-500 font-bold px-1.5">✕</button></div>' +
+              (!isConcise ? '<textarea data-tp-sum="' + i + '" rows="2" placeholder="תמצית הדיון" class="w-full bg-white border border-slate-200 rounded-lg p-2">' + esc(t.summary) + '</textarea>' +
+                '<textarea data-tp-det="' + i + '" rows="2" placeholder="פירוט הנדסי / מבנים / מידות" class="w-full bg-white border border-slate-200 rounded-lg p-2">' + esc(t.details) + '</textarea>' : '') +
+              '<input data-tp-dec="' + i + '" type="text" value="' + esc(t.decision) + '" placeholder="החלטה / סיכום" class="w-full bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 font-bold text-slate-900">' +
+            '</div>';
+          }).join('') + '</div>';
+
+        // החלטות מרכזיות
+        html += '<div class="space-y-1.5"><div class="flex justify-between items-center border-b border-slate-300 pb-1"><span class="text-sm font-black text-slate-900">החלטות עיקריות</span><button type="button" id="ed-add-dec" class="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-lg">+ החלטה</button></div>' +
+          (d.decisions || []).map(function(dec, i) {
+            return '<div class="flex gap-1.5 items-center"><span class="text-xs font-black text-slate-400">' + (i + 1) + '.</span><input data-dec="' + i + '" type="text" value="' + esc(dec) + '" class="flex-1 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5"><button type="button" data-del-dec="' + i + '" class="text-rose-500 text-xs px-1">✕</button></div>';
+          }).join('') + '</div>';
+
+        // משימות להמשך + דחיפה ישירה למערכת המשימות
+        html += '<div class="space-y-2"><div class="flex justify-between items-center border-b border-slate-300 pb-1"><span class="text-sm font-black text-slate-900">משימות להמשך (Action Items)</span><button type="button" id="ed-add-act" class="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-lg">+ משימה</button></div>' +
+          '<div class="space-y-2">' +
+          (d.actionItems || []).map(function(a, i) {
+            return '<div class="p-2.5 rounded-xl border ' + (a.carriedOver ? 'border-amber-400 bg-amber-50/40' : 'border-slate-200 bg-slate-50/60') + ' space-y-1.5 text-xs">' +
+              '<div class="flex flex-wrap gap-1.5 items-center">' +
+                '<span class="font-black text-slate-500">#' + (i + 1) + '</span>' +
+                (a.carriedOver ? '<span class="px-1.5 py-0.5 rounded bg-amber-200 text-amber-950 font-black text-[10px]">ממשיך מקודמת</span>' : '') +
+                '<input data-act-task="' + i + '" type="text" value="' + esc(a.task) + '" placeholder="תיאור המשימה" class="flex-1 min-w-[180px] bg-white border border-slate-200 rounded-lg px-2 py-1 font-bold">' +
+                '<input data-act-owner="' + i + '" type="text" value="' + esc(a.owner) + '" placeholder="אחראי" class="w-28 bg-white border border-slate-200 rounded-lg px-2 py-1">' +
+                '<input data-act-due="' + i + '" type="text" value="' + esc(a.dueDate) + '" placeholder="יעד" class="w-24 bg-white border border-slate-200 rounded-lg px-2 py-1">' +
+                '<button type="button" data-push-task="' + i + '" title="הוסף ישירות למשימות הפרויקט" class="bg-sky-600 hover:bg-sky-500 text-white font-bold px-2 py-1 rounded-lg text-[11px]">+ למשימות</button>' +
+                '<button type="button" data-del-act="' + i + '" class="text-rose-500 font-bold px-1">✕</button>' +
+              '</div>' +
+              (!isConcise ? '<input data-act-notes="' + i + '" type="text" value="' + esc(a.notes) + '" placeholder="הערות / תלויות" class="w-full bg-white border border-slate-200 rounded-lg px-2 py-1">' : '') +
+            '</div>';
+          }).join('') + '</div></div>';
+
+        // נושאים פתוחים + ישיבה הבאה
+        if (!isConcise && d.openIssues && d.openIssues.length) {
+          html += '<div class="space-y-1"><div class="text-sm font-black text-slate-900 border-b border-slate-300 pb-1">נושאים פתוחים</div>' +
+            d.openIssues.map(function(o, i) {
+              return '<input data-open="' + i + '" type="text" value="' + esc(o) + '" class="w-full text-xs bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">';
+            }).join('') + '</div>';
+        }
+        html += '<div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-200 text-xs">' +
+          '<input id="ed-next-date" type="text" value="' + esc((d.nextMeeting && d.nextMeeting.date) || '') + '" placeholder="מועד ישיבה הבאה" class="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 font-bold">' +
+          '<input id="ed-next-agenda" type="text" value="' + esc((d.nextMeeting && d.nextMeeting.agenda) || '') + '" placeholder="נושאים לישיבה הבאה" class="sm:col-span-2 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">' +
+        '</div>';
+
+        sheet.innerHTML = html;
+
+        // קישור אירועי עריכה ישירה לאובייקט currentDoc
+        function bindVal(id, fn) { const el = document.getElementById(id); if (el) el.addEventListener('input', function() { fn(el.value); }); }
+        bindVal('ed-title', function(v) { d.title = v; });
+        bindVal('ed-date', function(v) { d.date = v; });
+        bindVal('ed-loc', function(v) { d.location = v; });
+        bindVal('ed-att', function(v) { d.attendees = v; });
+        bindVal('ed-exec', function(v) { d.executiveSummary = v; });
+        bindVal('ed-next-date', function(v) { d.nextMeeting = d.nextMeeting || {}; d.nextMeeting.date = v; });
+        bindVal('ed-next-agenda', function(v) { d.nextMeeting = d.nextMeeting || {}; d.nextMeeting.agenda = v; });
+
+        sheet.querySelectorAll('[data-pf-st]').forEach(function(el) { el.onchange = function() { d.previousFollowUp[el.dataset.pfSt].status = el.value; renderEditor(); }; });
+        sheet.querySelectorAll('[data-pf-note]').forEach(function(el) { el.oninput = function() { d.previousFollowUp[el.dataset.pfNote].note = el.value; }; });
+        sheet.querySelectorAll('[data-tp-title]').forEach(function(el) { el.oninput = function() { d.topics[el.dataset.tpTitle].topic = el.value; }; });
+        sheet.querySelectorAll('[data-tp-sum]').forEach(function(el) { el.oninput = function() { d.topics[el.dataset.tpSum].summary = el.value; }; });
+        sheet.querySelectorAll('[data-tp-det]').forEach(function(el) { el.oninput = function() { d.topics[el.dataset.tpDet].details = el.value; }; });
+        sheet.querySelectorAll('[data-tp-dec]').forEach(function(el) { el.oninput = function() { d.topics[el.dataset.tpDec].decision = el.value; }; });
+        sheet.querySelectorAll('[data-del-tp]').forEach(function(el) { el.onclick = function() { d.topics.splice(Number(el.dataset.delTp), 1); renderEditor(); }; });
+        sheet.querySelectorAll('[data-dec]').forEach(function(el) { el.oninput = function() { d.decisions[el.dataset.dec] = el.value; }; });
+        sheet.querySelectorAll('[data-del-dec]').forEach(function(el) { el.onclick = function() { d.decisions.splice(Number(el.dataset.delDec), 1); renderEditor(); }; });
+        sheet.querySelectorAll('[data-act-task]').forEach(function(el) { el.oninput = function() { d.actionItems[el.dataset.actTask].task = el.value; }; });
+        sheet.querySelectorAll('[data-act-owner]').forEach(function(el) { el.oninput = function() { d.actionItems[el.dataset.actOwner].owner = el.value; }; });
+        sheet.querySelectorAll('[data-act-due]').forEach(function(el) { el.oninput = function() { d.actionItems[el.dataset.actDue].dueDate = el.value; }; });
+        sheet.querySelectorAll('[data-act-notes]').forEach(function(el) { el.oninput = function() { d.actionItems[el.dataset.actNotes].notes = el.value; }; });
+        sheet.querySelectorAll('[data-del-act]').forEach(function(el) { el.onclick = function() { d.actionItems.splice(Number(el.dataset.delAct), 1); renderEditor(); }; });
+        sheet.querySelectorAll('[data-open]').forEach(function(el) { el.oninput = function() { d.openIssues[el.dataset.open] = el.value; }; });
+
+        // דחיפת משימה ישירות לטבלת הרג'קטים/משימות של הפרויקט
+        sheet.querySelectorAll('[data-push-task]').forEach(function(btn) {
+          btn.onclick = function() {
+            const a = d.actionItems[Number(btn.dataset.pushTask)];
+            if (!a || !a.task) return;
+            const targetProj = getProj();
+            if (!confirm('להוסיף את המשימה "' + a.task + '" לגיליון של פרויקט "' + targetProj + '"?')) return;
+            const payload = {
+              house: 'כללי',
+              subject: 'סיכום ישיבה',
+              notes: a.task + (a.dueDate ? (' | יעד: ' + a.dueDate) : '') + (a.notes ? (' | ' + a.notes) : ''),
+              assignee: a.owner || '',
+              status: 'לביצוע',
+              supervision: 'ממתין לביצוע',
+              photoData: '',
+              locationCoords: ''
+            };
+            btn.disabled = true;
+            gas('addNewTask', targetProj, payload, localStorage.getItem('baram_session_token') || '').then(function(res) {
+              if (res && res.success) {
+                btn.textContent = '✓ נוסף';
+                btn.className = 'bg-emerald-600 text-white font-bold px-2 py-1 rounded-lg text-[11px]';
+                toast('המשימה נוספה לגיליון "' + targetProj + '"!', 'ok');
+              } else {
+                btn.disabled = false;
+                toast('הוספת המשימה לא אושרה (בדוק ששם הפרויקט קיים כגיליון).', 'warn');
+              }
+            }).catch(function(e) {
+              btn.disabled = false;
+              toast('שגיאה בדחיפת משימה: ' + e.message, 'err');
+            });
+          };
+        });
+
+        const addTp = document.getElementById('ed-add-topic');
+        if (addTp) addTp.onclick = function() { d.topics.push({ topic: '', summary: '', details: '', decision: '' }); renderEditor(); };
+        const addDec = document.getElementById('ed-add-dec');
+        if (addDec) addDec.onclick = function() { d.decisions.push(''); renderEditor(); };
+        const addAct = document.getElementById('ed-add-act');
+        if (addAct) addAct.onclick = function() { d.actionItems.push({ task: '', owner: '', dueDate: '', carriedOver: false, notes: '' }); renderEditor(); };
+      }
+
+      // בניית HTML נקי ל-A4 PDF (טבלאות תקניות ל-RTL ללא flex שנשבר ב-Drive PDF)
+      function buildPdfHtml(mode) {
+        const d = currentDoc;
+        const proj = getProj();
+        const isConcise = mode === 'concise';
+        const logoHtml = (typeof COMPANY_LOGO_URL !== 'undefined' && COMPANY_LOGO_URL)
+          ? '<img src="' + esc(COMPANY_LOGO_URL) + '" referrerpolicy="no-referrer" style="height:56px;object-fit:contain;">'
+          : '<div style="font-size:15px;font-weight:900;color:#fbbf24;">בינוי ותשתיות ברעם</div>';
+
+        let body = '';
+        if (d.executiveSummary) {
+          body += '<div style="background:#fffbeb;border:1px solid #fcd34d;padding:10px 12px;border-radius:8px;margin-bottom:12px;"><b>תקציר: </b>' + esc(d.executiveSummary) + '</div>';
+        }
+        if (d.previousFollowUp && d.previousFollowUp.length) {
+          body += '<h3>מעקב משימות מישיבה קודמת</h3><table><thead><tr><th style="width:16%;">סטטוס</th><th>משימה</th><th style="width:18%;">אחראי</th><th style="width:28%;">עדכון</th></tr></thead><tbody>' +
+            d.previousFollowUp.map(function(p) {
+              return '<tr><td style="font-weight:bold;text-align:center;">' + esc(p.status) + '</td><td>' + esc(p.task) + '</td><td>' + esc(p.owner) + '</td><td>' + esc(p.note) + '</td></tr>';
+            }).join('') + '</tbody></table>';
+        }
+        if (d.topics && d.topics.length) {
+          body += '<h3>' + (isConcise ? 'עיקרי הדברים' : 'פירוט נושאי הדיון') + '</h3>' +
+            (isConcise
+              ? '<ul>' + d.topics.map(function(t) { return '<li><b>' + esc(t.topic) + ':</b> ' + esc(t.decision || t.summary) + '</li>'; }).join('') + '</ul>'
+              : '<table><thead><tr><th style="width:22%;">נושא</th><th>פירוט הדיון והנתונים</th><th style="width:26%;">החלטה / סיכום</th></tr></thead><tbody>' +
+                d.topics.map(function(t) {
+                  return '<tr><td style="font-weight:bold;">' + esc(t.topic) + '</td><td>' + esc(t.summary) + (t.details ? '<br><span style="color:#334155;">' + esc(t.details) + '</span>' : '') + '</td><td style="font-weight:bold;">' + esc(t.decision) + '</td></tr>';
+                }).join('') + '</tbody></table>');
+        }
+        if (d.decisions && d.decisions.length) {
+          body += '<h3>החלטות עיקריות</h3><ol>' + d.decisions.map(function(x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ol>';
+        }
+        if (d.actionItems && d.actionItems.length) {
+          body += '<h3>משימות להמשך (Action Items)</h3><table><thead><tr><th style="width:32px;text-align:center;">#</th><th>משימה</th><th style="width:18%;">אחראי</th><th style="width:15%;">יעד</th>' + (!isConcise ? '<th style="width:22%;">הערות</th>' : '') + '</tr></thead><tbody>' +
+            d.actionItems.map(function(a, i) {
+              return '<tr><td style="text-align:center;font-weight:bold;">' + (i + 1) + '</td><td>' + (a.carriedOver ? '<b>[ממשיך מקודמת] </b>' : '') + esc(a.task) + '</td><td>' + esc(a.owner) + '</td><td>' + esc(a.dueDate) + '</td>' + (!isConcise ? '<td>' + esc(a.notes) + '</td>' : '') + '</tr>';
+            }).join('') + '</tbody></table>';
+        }
+        if (!isConcise && d.openIssues && d.openIssues.length) {
+          body += '<h3>נושאים פתוחים</h3><ul>' + d.openIssues.map(function(o) { return '<li>' + esc(o) + '</li>'; }).join('') + '</ul>';
+        }
+        if (d.nextMeeting && (d.nextMeeting.date || d.nextMeeting.agenda)) {
+          body += '<div style="background:#f8fafc;border:1px solid #cbd5e1;padding:8px 12px;border-radius:6px;margin-top:10px;"><b>ישיבה הבאה:</b> ' + esc(d.nextMeeting.date) + (d.nextMeeting.agenda ? (' | <b>סדר יום:</b> ' + esc(d.nextMeeting.agenda)) : '') + '</div>';
+        }
+
+        return '<div dir="rtl" style="font-family:Heebo,Arial,sans-serif;color:#0f172a;font-size:13px;line-height:1.45;">' +
+          '<style>table{width:100%;border-collapse:collapse;margin-bottom:10px;} th,td{border:1px solid #94a3b8;padding:6px 8px;vertical-align:top;text-align:right;} th{background:#1e293b;color:#fff;font-weight:bold;} h3{font-size:14px;border-bottom:2px solid #0f172a;padding-bottom:3px;margin:14px 0 6px;} tr{page-break-inside:avoid;} ul,ol{margin:4px 0 10px 0;padding-right:20px;}</style>' +
+          '<table style="border:none;background:#0f172a;color:#fff;border-bottom:4px solid #f59e0b;margin-bottom:12px;"><tr>' +
+            '<td style="border:none;padding:12px 16px;">' +
+              '<div style="font-size:18px;font-weight:900;color:#fbbf24;">' + esc(d.title || ('סיכום ישיבה - ' + proj)) + ' (' + (isConcise ? 'מצומצם' : 'מפורט') + ')</div>' +
+              '<div style="font-size:12px;color:#cbd5e1;margin-top:4px;">פרויקט: ' + esc(proj) + ' | תאריך: ' + esc(d.date) + (d.location ? (' | מיקום: ' + esc(d.location)) : '') + '</div>' +
+              (d.attendees ? '<div style="font-size:11px;color:#e2e8f0;margin-top:3px;">משתתפים: ' + esc(d.attendees) + '</div>' : '') +
+            '</td>' +
+            '<td style="border:none;width:110px;text-align:left;vertical-align:middle;padding:10px 14px;">' + logoHtml + '</td>' +
+          '</tr></table>' +
+          body +
+        '</div>';
+      }
+
+      // העלאת אודיו חכמה: ניסיון העלאה ישירה לכתובת חתומה, ואם נחסם CORS -> נפילה אוטומטית דרך Apps Script
+      function blobToB64(b) {
+        return new Promise(function(res, rej) {
+          const r = new FileReader();
+          r.onloadend = function() { const s = String(r.result || ''); res(s.slice(s.indexOf(',') + 1)); };
+          r.onerror = rej;
+          r.readAsDataURL(b);
+        });
+      }
+
+      async function uploadAudioSmart(blob, mime, fileName, setStatus) {
+        // קובץ קטן (עד 3.5MB): ישר דרך Apps Script
+        if (blob.size <= 3.5 * 1024 * 1024) {
+          setStatus('מעלה הקלטה ל-AI...');
+          const b64 = await blobToB64(blob);
+          return [await gas('mtgUploadAudioBase64', b64, mime, fileName)];
+        }
+        // קובץ גדול: העלאה בינארית ישירה לכתובת חתומה מ-Apps Script (אפס ניפוח Base64)
+        setStatus('מעלה הקלטה גדולה ישירות לשרת ה-AI...');
+        try {
+          const start = await gas('mtgStartGeminiUpload', fileName, mime, blob.size);
+          const upRes = await fetch(start.uploadUrl, {
+            method: 'POST',
+            headers: { 'X-Goog-Upload-Offset': '0', 'X-Goog-Upload-Command': 'upload, finalize' },
+            body: blob
+          });
+          if (upRes.ok) {
+            const j = await upRes.json();
+            const f = j.file || j;
+            return [{ name: f.name, fileUri: f.uri, mimeType: f.mimeType || mime }];
+          }
+        } catch (corsErr) {
+          // נפילה לפיצול WAV חסכוני דרך Apps Script
+        }
+
+        setStatus('מפצל הקלטה ארוכה למקטעים...');
+        const AC = window.AudioContext || window.webkitAudioContext;
+        const ctx = new AC();
+        const ab = await blob.arrayBuffer();
+        const decoded = await ctx.decodeAudioData(ab);
+        const rate = 12000;
+        const ratio = decoded.sampleRate / rate;
+        const len = Math.floor(decoded.length / ratio);
+        const ch0 = decoded.getChannelData(0);
+        const mono = new Float32Array(len);
+        for (let i = 0; i < len; i++) mono[i] = ch0[Math.floor(i * ratio)];
+        ctx.close().catch(function() {});
+
+        const perChunk = rate * 105; // ~2.5MB WAV per chunk
+        const uploaded = [];
+        const totalParts = Math.ceil(len / perChunk);
+        for (let p = 0; p < totalParts; p++) {
+          setStatus('מעלה מקטע ' + (p + 1) + ' מתוך ' + totalParts + '...');
+          const slice = mono.subarray(p * perChunk, Math.min((p + 1) * perChunk, len));
+          const wavBuf = new ArrayBuffer(44 + slice.length * 2);
+          const dv = new DataView(wavBuf);
+          function ws(o, st) { for (let k = 0; k < st.length; k++) dv.setUint8(o + k, st.charCodeAt(k)); }
+          ws(0, 'RIFF'); dv.setUint32(4, 36 + slice.length * 2, true); ws(8, 'WAVE'); ws(12, 'fmt ');
+          dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+          dv.setUint32(24, rate, true); dv.setUint32(28, rate * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+          ws(36, 'data'); dv.setUint32(40, slice.length * 2, true);
+          for (let j = 0, off = 44; j < slice.length; j++, off += 2) {
+            const v = Math.max(-1, Math.min(1, slice[j]));
+            dv.setInt16(off, v < 0 ? v * 0x8000 : v * 0x7fff, true);
+          }
+          const b64 = await blobToB64(new Blob([wavBuf], { type: 'audio/wav' }));
+          uploaded.push(await gas('mtgUploadAudioBase64', b64, 'audio/wav', 'part_' + (p + 1) + '.wav'));
+        }
+        return uploaded;
+      }
+
+      // אתחול אירועים
+      function initEvents() {
+        function switchTab(t) {
+          ['rec', 'doc', 'arch'].forEach(function(k) {
+            document.getElementById('bmtg-tab-' + k).classList.toggle('hidden', k !== t);
+          });
+          document.querySelectorAll('.bmtg-tab').forEach(function(b) {
+            const on = b.dataset.tab === t;
+            b.className = 'bmtg-tab py-3 border-b-4 ' + (on ? 'border-amber-500 text-slate-900' : 'border-transparent text-slate-500');
+          });
+          if (t === 'doc') renderEditor();
+          if (t === 'arch') renderArchive();
+        }
+        document.querySelectorAll('.bmtg-tab').forEach(function(b) { b.onclick = function() { switchTab(b.dataset.tab); }; });
+
+        document.getElementById('bmtg-close').onclick = function() {
+          const m = document.getElementById('baramMeetingsModal');
+          m.classList.add('hidden'); m.classList.remove('flex');
+          document.documentElement.style.overflow = ''; document.body.style.overflow = '';
+        };
+
+        document.getElementById('bmtg-proj-select').onchange = function(e) {
+          if (e.target.value === '__NEW__') {
+            const name = (prompt('שם הפרויקט החדש:') || '').trim();
+            if (name) { knownProjects.add(name); syncProjectDropdowns(name); }
+            else syncProjectDropdowns('כללי');
+            return;
+          }
+          updatePrevContextHint();
+          renderEditor();
+        };
+
+        // הקלטה חיה (24kbps Opus + גיבוי IndexedDB)
+        function setAudio(b, name, mime) {
+          activeBlob = b; activeFileName = name; activeMime = mime || b.type || 'audio/webm';
+          document.getElementById('bmtg-player').src = URL.createObjectURL(b);
+          document.getElementById('bmtg-audio-name').textContent = activeFileName;
+          document.getElementById('bmtg-audio-size').textContent = (b.size / (1024 * 1024)).toFixed(2) + ' MB';
+          document.getElementById('bmtg-audio-box').classList.remove('hidden');
+        }
+
+        document.getElementById('bmtg-rec-btn').onclick = async function() {
+          const btn = this;
+          if (isRec) {
+            isRec = false;
+            if (rec && rec.state !== 'inactive') rec.stop();
+            return;
+          }
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            clearDb(); chunks = []; sec = 0;
+            const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find(function(x) { return MediaRecorder.isTypeSupported(x); }) || '';
+            rec = new MediaRecorder(stream, mime ? { mimeType: mime, audioBitsPerSecond: 24000 } : { audioBitsPerSecond: 24000 });
+            activeMime = mime || rec.mimeType || 'audio/webm';
+            rec.ondataavailable = function(e) { if (e.data && e.data.size) { chunks.push(e.data); saveChunkDb(e.data, activeMime); } };
+            rec.onstop = function() {
+              clearInterval(timer);
+              if (stream) { stream.getTracks().forEach(function(t) { t.stop(); }); stream = null; }
+              btn.textContent = '● התחל הקלטה';
+              btn.className = 'bg-rose-600 hover:bg-rose-700 text-white font-black px-5 py-3 rounded-xl text-sm shadow';
+              if (chunks.length) {
+                const ext = activeMime.indexOf('mp4') !== -1 ? 'm4a' : 'webm';
+                setAudio(new Blob(chunks, { type: activeMime }), 'ישיבה_' + new Date().toISOString().slice(0, 10) + '.' + ext, activeMime);
+                toast('ההקלטה נשמרה ומוכנה לסיכום.', 'ok');
+              }
+            };
+            rec.start(5000);
+            isRec = true;
+            btn.textContent = '■ עצור הקלטה';
+            btn.className = 'bg-slate-900 text-amber-400 font-black px-5 py-3 rounded-xl text-sm shadow animate-pulse';
+            timer = setInterval(function() {
+              sec++;
+              document.getElementById('bmtg-timer').textContent = String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0');
+            }, 1000);
+          } catch (e) { toast('אין גישה למיקרופון בדפדפן.', 'err'); }
+        };
+
+        document.getElementById('bmtg-file-in').onchange = function(e) {
+          const f = e.target.files[0];
+          if (f) setAudio(f, f.name, f.type || 'audio/mp4');
+          e.target.value = '';
+        };
+        document.getElementById('bmtg-audio-clear').onclick = function() {
+          activeBlob = null; clearDb();
+          document.getElementById('bmtg-player').src = '';
+          document.getElementById('bmtg-audio-box').classList.add('hidden');
+        };
+
+        readDb().then(function(list) {
+          if (list.length) {
+            document.getElementById('bmtg-recover-bar').classList.remove('hidden');
+            document.getElementById('bmtg-recover-yes').onclick = function() {
+              const m = list[0].m || 'audio/webm';
+              setAudio(new Blob(list.map(function(x) { return x.b; }), { type: m }), 'הקלטה_משוחזרת.webm', m);
+              document.getElementById('bmtg-recover-bar').classList.add('hidden');
+            };
+            document.getElementById('bmtg-recover-no').onclick = function() {
+              clearDb(); document.getElementById('bmtg-recover-bar').classList.add('hidden');
+            };
+          }
+        });
+
+        // הפקת סיכום AI
+        document.getElementById('bmtg-run-ai').onclick = async function() {
+          const rawNotes = document.getElementById('bmtg-raw-notes').value.trim();
+          if (!activeBlob && !rawNotes) { toast('הקלט, העלה קובץ אודיו או כתוב הערות קודם.', 'warn'); return; }
+          const btn = this, prog = document.getElementById('bmtg-progress');
+          btn.disabled = true; prog.classList.remove('hidden');
+          const setSt = function(t) { prog.textContent = t; };
+
+          try {
+            let files = [];
+            if (activeBlob) files = await uploadAudioSmart(activeBlob, activeMime, activeFileName, setSt);
+            setSt('מנתח את הישיבה ומצליב מול הסיכום הקודם של הפרויקט...');
+            const res = await gas('mtgAnalyzeMeeting', {
+              project: getProj(),
+              files: files,
+              rawNotes: rawNotes,
+              hint: document.getElementById('bmtg-hint').value.trim()
+            });
+            editingId = null;
+            currentDoc = res.summary || currentDoc;
+            clearDb();
+            prog.classList.add('hidden');
+            switchTab('doc');
+            toast(res.hadPreviousContext ? ('הופק סיכום עם הצלבה מול ' + res.previousMeetingTitle) : 'הסיכום הופק בהצלחה!', 'ok');
+          } catch (e) {
+            prog.classList.add('hidden');
+            toast('שגיאה: ' + e.message, 'err');
+          } finally { btn.disabled = false; }
+        };
+
+        // החלפת תצוגה מפורט / מצומצם
+        document.getElementById('bmtg-mode-detailed').onclick = function() { viewMode = 'detailed'; renderEditor(); };
+        document.getElementById('bmtg-mode-concise').onclick = function() { viewMode = 'concise'; renderEditor(); };
+
+        // שמירה ב-Sheets + PDF בתיקיית הפרויקט ב-Drive
+        document.getElementById('bmtg-save-btn').onclick = async function() {
+          const btn = this;
+          btn.disabled = true;
+          toast('שומר PDF בתיקיית "' + getProj() + '" ב-Drive...', 'info');
+          try {
+            const res = await gas('mtgSaveMeeting', {
+              id: editingId,
+              project: getProj(),
+              mode: viewMode,
+              data: currentDoc,
+              pdfHtml: '<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="UTF-8"></head><body>' + buildPdfHtml(viewMode) + '</body></html>'
+            });
+            const rec = res.record;
+            editingId = rec.id;
+            const idx = meetingsList.findIndex(function(x) { return x.id === rec.id; });
+            if (idx >= 0) meetingsList[idx] = rec; else meetingsList.unshift(rec);
+            if (rec.folderUrl) projectFolders[rec.project] = rec.folderUrl;
+            document.getElementById('bmtg-cnt').textContent = meetingsList.length;
+            updatePrevContextHint();
+            toast('נשמר בהצלחה בתיקיית הפרויקט ב-Drive!', 'ok');
+          } catch (e) { toast('שגיאה בשמירה: ' + e.message, 'err'); }
+          finally { btn.disabled = false; }
+        };
+
+        // הדפסה / PDF מקומי
+        document.getElementById('bmtg-print-btn').onclick = function() {
+          const w = window.open('', '_blank');
+          if (!w) { toast('יש לאשר חלונות קופצים בדפדפן.', 'warn'); return; }
+          w.document.open();
+          w.document.write('<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="UTF-8"><title>' + esc(currentDoc.title || 'סיכום ישיבה') + '</title>' +
+            '<link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;700;900&display=swap" rel="stylesheet">' +
+            '<style>@page{size:A4 portrait;margin:10mm;} body{padding:16px;margin:0;} @media print{.no-print{display:none;} body{padding:0;}}</style></head><body>' +
+            '<div class="no-print" style="margin-bottom:12px;display:flex;gap:8px;"><button onclick="window.print()" style="background:#0f172a;color:#fbbf24;font-weight:900;padding:8px 16px;border-radius:8px;border:0;cursor:pointer;">🖨️ הדפס / שמור כ-PDF</button><button onclick="window.close()" style="background:#e2e8f0;padding:8px 14px;border-radius:8px;border:0;cursor:pointer;">סגור</button></div>' +
+            buildPdfHtml(viewMode) + '</body></html>');
+          w.document.close();
+        };
+
+        // שיתוף PDF לוואטסאפ (שימוש בפונקציה הקיימת שלך)
+        document.getElementById('bmtg-wa-pdf-btn').onclick = function() {
+          if (typeof window.shareHtmlAsPdfToWhatsapp === 'function') {
+            const fname = 'סיכום_ישיבה_' + getProj() + '_' + (viewMode === 'concise' ? 'מצומצם' : 'מפורט');
+            window.shareHtmlAsPdfToWhatsapp(buildPdfHtml(viewMode), fname, currentDoc.title || fname, this);
+          } else {
+            document.getElementById('bmtg-print-btn').click();
+          }
+        };
+
+        // העתקת טקסט מעוצב לוואטסאפ (מכבד מפורט / מצומצם)
+        document.getElementById('bmtg-wa-txt-btn').onclick = function() {
+          const d = currentDoc, proj = getProj(), lines = [];
+          lines.push('📋 *' + (d.title || 'סיכום ישיבה') + '* (' + (viewMode === 'concise' ? 'מצומצם' : 'מפורט') + ')');
+          lines.push('📁 *פרויקט:* ' + proj + ' | 📅 ' + (d.date || '-'));
+          if (d.executiveSummary) lines.push('\n' + d.executiveSummary);
+          if (d.decisions && d.decisions.length) {
+            lines.push('\n📌 *החלטות עיקריות:*');
+            d.decisions.forEach(function(x, i) { lines.push((i + 1) + '. ' + x); });
+          }
+          if (d.actionItems && d.actionItems.length) {
+            lines.push('\n✅ *משימות להמשך:*');
+            d.actionItems.forEach(function(a, i) {
+              lines.push((i + 1) + '. ' + (a.carriedOver ? '[ממשיך] ' : '') + a.task + ' - *' + (a.owner || 'לא צוין') + '* (' + (a.dueDate || 'ללא יעד') + ')');
+            });
+          }
+          if (d.nextMeeting && d.nextMeeting.date) lines.push('\n🗓️ *ישיבה הבאה:* ' + d.nextMeeting.date);
+          navigator.clipboard.writeText(lines.join('\n')).then(function() { toast('הועתק לוואטסאפ!', 'ok'); }).catch(function() { toast('לא ניתן להעתיק אוטומטית.', 'err'); });
+        };
+
+        // ארכיון
+        function renderArchive() {
+          const listEl = document.getElementById('bmtg-arch-list');
+          const q = searchQ.toLowerCase();
+          const filtered = meetingsList.filter(function(m) {
+            if (filterProj !== '__ALL__' && m.project !== filterProj) return false;
+            if (q && JSON.stringify(m).toLowerCase().indexOf(q) === -1) return false;
+            return true;
+          });
+          document.getElementById('bmtg-cnt').textContent = meetingsList.length;
+          if (!filtered.length) {
+            listEl.innerHTML = '<div class="col-span-full bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center text-xs text-slate-500">אין סיכומים שמורים בסינון הנוכחי.</div>';
+            return;
+          }
+          listEl.innerHTML = filtered.map(function(m) {
+            const actCnt = (m.data && m.data.actionItems) ? m.data.actionItems.length : 0;
+            return '<div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 flex flex-col justify-between gap-3">' +
+              '<div>' +
+                '<div class="flex justify-between items-start gap-2"><div class="font-black text-sm text-slate-900">' + esc(m.title) + '</div><span class="text-[11px] font-bold bg-slate-100 px-2 py-0.5 rounded-full shrink-0">' + esc(m.date) + '</span></div>' +
+                '<div class="flex flex-wrap gap-1.5 mt-2 text-[11px] font-bold">' +
+                  '<span class="bg-indigo-50 text-indigo-800 border border-indigo-200 px-2 py-0.5 rounded">📁 ' + esc(m.project) + '</span>' +
+                  '<span class="bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded">' + actCnt + ' משימות</span>' +
+                '</div>' +
+              '</div>' +
+              '<div class="flex flex-wrap gap-1.5 pt-2 border-t border-slate-100 text-xs">' +
+                '<button type="button" data-open-id="' + esc(m.id) + '" class="flex-1 bg-slate-900 text-white font-bold py-1.5 px-2.5 rounded-lg">פתח</button>' +
+                (m.pdfDetailedUrl ? '<a href="' + esc(m.pdfDetailedUrl) + '" target="_blank" rel="noopener" class="bg-amber-100 text-amber-900 font-bold py-1.5 px-2.5 rounded-lg">PDF מפורט</a>' : '') +
+                (m.pdfConciseUrl ? '<a href="' + esc(m.pdfConciseUrl) + '" target="_blank" rel="noopener" class="bg-sky-100 text-sky-900 font-bold py-1.5 px-2.5 rounded-lg">PDF מצומצם</a>' : '') +
+                (m.folderUrl ? '<a href="' + esc(m.folderUrl) + '" target="_blank" rel="noopener" class="bg-slate-100 text-slate-800 font-bold py-1.5 px-2.5 rounded-lg">תיקייה</a>' : '') +
+                '<button type="button" data-del-id="' + esc(m.id) + '" class="bg-rose-50 text-rose-700 font-bold py-1.5 px-2.5 rounded-lg">מחק</button>' +
+              '</div>' +
+            '</div>';
+          }).join('');
+
+          listEl.querySelectorAll('[data-open-id]').forEach(function(b) {
+            b.onclick = function() {
+              const found = meetingsList.find(function(x) { return x.id === b.dataset.openId; });
+              if (!found) return;
+              editingId = found.id;
+              currentDoc = JSON.parse(JSON.stringify(found.data || {}));
+              syncProjectDropdowns(found.project);
+              switchTab('doc');
+            };
+          });
+          listEl.querySelectorAll('[data-del-id]').forEach(function(b) {
+            b.onclick = async function() {
+              if (!confirm('למחוק את הסיכום ואת קבצי ה-PDF שלו ב-Drive?')) return;
+              try {
+                await gas('mtgDeleteMeeting', b.dataset.delId);
+                meetingsList = meetingsList.filter(function(x) { return x.id !== b.dataset.delId; });
+                renderArchive(); updatePrevContextHint();
+                toast('הסיכום נמחק.', 'info');
+              } catch (e) { toast('שגיאה במחיקה: ' + e.message, 'err'); }
+            };
+          });
+        }
+
+        document.getElementById('bmtg-filter-proj').onchange = function(e) { filterProj = e.target.value; renderArchive(); };
+        document.getElementById('bmtg-search').oninput = function(e) { searchQ = e.target.value; renderArchive(); };
+        document.getElementById('bmtg-reload-arch').onclick = function() { loadArchive(true); };
+
+        async function loadArchive(notify) {
+          try {
+            const res = await gas('mtgListMeetings');
+            meetingsList = res.meetings || [];
+            projectFolders = res.folders || {};
+            rootFolderUrl = res.rootFolderUrl || '';
+            (res.projects || []).forEach(function(p) { knownProjects.add(p); });
+            if (rootFolderUrl) {
+              const rl = document.getElementById('bmtg-root-link');
+              rl.href = rootFolderUrl; rl.classList.remove('hidden');
+            }
+            document.getElementById('bmtg-cnt').textContent = meetingsList.length;
+            syncProjectDropdowns();
+            renderArchive();
+            if (notify) toast('הארכיון רוענן (' + meetingsList.length + ' ישיבות).', 'ok');
+          } catch (e) {
+            if (notify) toast(e.message, 'err');
+          }
+        }
+        window.__bmtgReload = loadArchive;
+        loadArchive(false);
+      }
+
+      window.openBaramMeetings = function() {
+        buildDom();
+        const m = document.getElementById('baramMeetingsModal');
+        m.classList.remove('hidden'); m.classList.add('flex');
+        document.documentElement.style.overflow = 'hidden';
+        document.body.style.overflow = 'hidden';
+        if (!initialized) {
+          initEvents();
+          initialized = true;
+        } else {
+          syncProjectDropdowns();
+          if (window.__bmtgReload) window.__bmtgReload(false);
+        }
+      };
+    })();
 </script>
 </body>
 </html>
