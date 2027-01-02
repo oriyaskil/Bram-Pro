@@ -1971,7 +1971,7 @@ function getLobbyOpenCountForProject(pName, cfg) {
       }
     }
 
-
+    
     function loadProjectData(useCache, loaderMsg) {
       if (useCache && projectsCache[currentProject]) {
         allProjectTasks = projectsCache[currentProject];
@@ -11882,15 +11882,35 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
         openIssues: [], nextMeeting: { date: '', agenda: '' }
       };
 
+function canEditMeetings() {
+        const role = (typeof currentUser !== 'undefined' && currentUser && currentUser.role) ? String(currentUser.role).trim() : '';
+        return role === 'מנהל' || role === 'פיקוח';
+      }
+
+      function getMtgToken() {
+        try { return localStorage.getItem('baram_session_token') || ''; } catch (e) { return ''; }
+      }
+
       function renderEditor() {
         const sheet = document.getElementById('bmtg-editor-sheet');
         if (!sheet) return;
         const d = currentDoc;
         const proj = getProj();
         const isConcise = viewMode === 'concise';
+        const canEditMtg = canEditMeetings();
+        const roAttr = canEditMtg ? '' : ' readonly';
+        const disAttr = canEditMtg ? '' : ' disabled';
 
-        document.getElementById('bmtg-mode-detailed').className = !isConcise ? 'px-3 py-1.5 rounded-lg text-xs font-black bg-slate-900 text-amber-400' : 'px-3 py-1.5 rounded-lg text-xs font-bold text-slate-600';
-        document.getElementById('bmtg-mode-concise').className = isConcise ? 'px-3 py-1.5 rounded-lg text-xs font-black bg-slate-900 text-amber-400' : 'px-3 py-1.5 rounded-lg text-xs font-bold text-slate-600';
+        const btnDet = document.getElementById('bmtg-mode-detailed');
+        const btnCon = document.getElementById('bmtg-mode-concise');
+        if (btnDet) btnDet.className = !isConcise ? 'px-3 py-1.5 rounded-lg text-xs font-black bg-slate-900 text-amber-400' : 'px-3 py-1.5 rounded-lg text-xs font-bold text-slate-600';
+        if (btnCon) btnCon.className = isConcise ? 'px-3 py-1.5 rounded-lg text-xs font-black bg-slate-900 text-amber-400' : 'px-3 py-1.5 rounded-lg text-xs font-bold text-slate-600';
+
+        // במצב צפייה בלבד, אם טרם נבחר סיכום מהארכיון - לא מציגים טופס עריכה או טיוטה
+        if (!canEditMtg && !editingId) {
+          sheet.innerHTML = '<div class="py-10 text-center text-sm font-bold text-slate-500">בחר סיכום ישיבה מלשונית <b>ארכיון</b> כדי לצפות בו.</div>';
+          return;
+        }
 
         const statusBadge = function(st) {
           const s = String(st || '');
@@ -11902,16 +11922,19 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
         let html =
           '<div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b-2 border-slate-900">' +
             '<div>' +
-              '<div class="text-xs font-bold text-amber-700">פרויקט: ' + esc(proj) + ' | תצוגה: ' + (isConcise ? 'מצומצמת' : 'מפורטת') + '</div>' +
-              '<input id="ed-title" type="text" value="' + esc(d.title) + '" placeholder="כותרת הישיבה" class="font-black text-lg sm:text-xl text-slate-900 w-full bg-transparent border-b border-transparent focus:border-amber-500 focus:outline-none">' +
+              '<div class="flex flex-wrap items-center gap-2 text-xs font-bold text-amber-700">' +
+                '<span>פרויקט: ' + esc(proj) + ' | תצוגה: ' + (isConcise ? 'מצומצמת' : 'מפורטת') + '</span>' +
+                (!canEditMtg ? '<span class="bg-slate-200 text-slate-700 px-2 py-0.5 rounded font-black text-[10px]">צפייה בלבד</span>' : '') +
+              '</div>' +
+              '<input id="ed-title" type="text"' + roAttr + ' value="' + esc(d.title) + '" placeholder="כותרת הישיבה" class="font-black text-lg sm:text-xl text-slate-900 w-full bg-transparent border-b border-transparent focus:border-amber-500 focus:outline-none">' +
             '</div>' +
             '<div class="flex gap-2 text-xs">' +
-              '<input id="ed-date" type="text" value="' + esc(d.date) + '" placeholder="תאריך" class="w-28 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 font-bold">' +
-              '<input id="ed-loc" type="text" value="' + esc(d.location) + '" placeholder="מיקום" class="w-36 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1">' +
+              '<input id="ed-date" type="text"' + roAttr + ' value="' + esc(d.date) + '" placeholder="תאריך" class="w-28 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 font-bold">' +
+              '<input id="ed-loc" type="text"' + roAttr + ' value="' + esc(d.location) + '" placeholder="מיקום" class="w-36 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1">' +
             '</div>' +
           '</div>' +
-          '<div><label class="text-xs font-black text-slate-500">משתתפים:</label><input id="ed-att" type="text" value="' + esc(d.attendees) + '" class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 mt-1"></div>' +
-          '<div><label class="text-xs font-black text-slate-500">תקציר מנהלים:</label><textarea id="ed-exec" rows="2" class="w-full text-xs sm:text-sm bg-amber-50/50 border border-amber-200 rounded-xl p-2.5 mt-1">' + esc(d.executiveSummary) + '</textarea></div>';
+          '<div><label class="text-xs font-black text-slate-500">משתתפים:</label><input id="ed-att" type="text"' + roAttr + ' value="' + esc(d.attendees) + '" class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 mt-1"></div>' +
+          '<div><label class="text-xs font-black text-slate-500">תקציר מנהלים:</label><textarea id="ed-exec" rows="2"' + roAttr + ' class="w-full text-xs sm:text-sm bg-amber-50/50 border border-amber-200 rounded-xl p-2.5 mt-1">' + esc(d.executiveSummary) + '</textarea></div>';
 
         // מעקב מישיבה קודמת
         if (d.previousFollowUp && d.previousFollowUp.length > 0) {
@@ -11919,49 +11942,49 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
             '<div class="space-y-1.5">' +
             d.previousFollowUp.map(function(pf, idx) {
               return '<div class="flex flex-wrap items-center gap-2 p-2 rounded-xl border bg-slate-50 text-xs">' +
-                '<select data-pf-st="' + idx + '" class="rounded-lg border px-2 py-1 font-black ' + statusBadge(pf.status) + '">' +
+                '<select data-pf-st="' + idx + '"' + disAttr + ' class="rounded-lg border px-2 py-1 font-black ' + statusBadge(pf.status) + '">' +
                   '<option value="בוצע"' + (pf.status === 'בוצע' ? ' selected' : '') + '>בוצע</option>' +
                   '<option value="בטיפול"' + (pf.status === 'בטיפול' ? ' selected' : '') + '>בטיפול</option>' +
                   '<option value="לא נדון"' + (pf.status === 'לא נדון' ? ' selected' : '') + '>לא נדון</option>' +
                 '</select>' +
                 '<span class="font-bold text-slate-900 flex-1">' + esc(pf.task) + ' <span class="text-slate-500 font-normal">(' + esc(pf.owner || '-') + ')</span></span>' +
-                '<input data-pf-note="' + idx + '" type="text" value="' + esc(pf.note) + '" placeholder="עדכון..." class="w-full sm:w-56 bg-white border border-slate-200 rounded-lg px-2 py-1">' +
+                '<input data-pf-note="' + idx + '" type="text"' + roAttr + ' value="' + esc(pf.note) + '" placeholder="עדכון..." class="w-full sm:w-56 bg-white border border-slate-200 rounded-lg px-2 py-1">' +
               '</div>';
             }).join('') + '</div></div>';
         }
 
         // נושאים שנדונו (במצב מפורט מציג הכל; במצומצם מציג רק כותרת והחלטה)
-        html += '<div class="space-y-2"><div class="flex justify-between items-center border-b border-slate-300 pb-1"><span class="text-sm font-black text-slate-900">' + (isConcise ? 'עיקרי הדיון' : 'נושאים ופירוט מלא') + '</span><button type="button" id="ed-add-topic" class="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-lg">+ נושא</button></div>' +
+        html += '<div class="space-y-2"><div class="flex justify-between items-center border-b border-slate-300 pb-1"><span class="text-sm font-black text-slate-900">' + (isConcise ? 'עיקרי הדיון' : 'נושאים ופירוט מלא') + '</span>' + (canEditMtg ? '<button type="button" id="ed-add-topic" class="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-lg">+ נושא</button>' : '') + '</div>' +
           (d.topics || []).map(function(t, i) {
             return '<div class="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-1.5 text-xs">' +
-              '<div class="flex gap-2"><input data-tp-title="' + i + '" type="text" value="' + esc(t.topic) + '" placeholder="נושא" class="font-black text-slate-900 flex-1 bg-white border border-slate-200 rounded-lg px-2 py-1"><button type="button" data-del-tp="' + i + '" class="text-rose-500 font-bold px-1.5">✕</button></div>' +
-              (!isConcise ? '<textarea data-tp-sum="' + i + '" rows="2" placeholder="תמצית הדיון" class="w-full bg-white border border-slate-200 rounded-lg p-2">' + esc(t.summary) + '</textarea>' +
-                '<textarea data-tp-det="' + i + '" rows="2" placeholder="פירוט הנדסי / מבנים / מידות" class="w-full bg-white border border-slate-200 rounded-lg p-2">' + esc(t.details) + '</textarea>' : '') +
-              '<input data-tp-dec="' + i + '" type="text" value="' + esc(t.decision) + '" placeholder="החלטה / סיכום" class="w-full bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 font-bold text-slate-900">' +
+              '<div class="flex gap-2"><input data-tp-title="' + i + '" type="text"' + roAttr + ' value="' + esc(t.topic) + '" placeholder="נושא" class="font-black text-slate-900 flex-1 bg-white border border-slate-200 rounded-lg px-2 py-1">' + (canEditMtg ? '<button type="button" data-del-tp="' + i + '" class="text-rose-500 font-bold px-1.5">✕</button>' : '') + '</div>' +
+              (!isConcise ? '<textarea data-tp-sum="' + i + '" rows="2"' + roAttr + ' placeholder="תמצית הדיון" class="w-full bg-white border border-slate-200 rounded-lg p-2">' + esc(t.summary) + '</textarea>' +
+                '<textarea data-tp-det="' + i + '" rows="2"' + roAttr + ' placeholder="פירוט הנדסי / מבנים / מידות" class="w-full bg-white border border-slate-200 rounded-lg p-2">' + esc(t.details) + '</textarea>' : '') +
+              '<input data-tp-dec="' + i + '" type="text"' + roAttr + ' value="' + esc(t.decision) + '" placeholder="החלטה / סיכום" class="w-full bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 font-bold text-slate-900">' +
             '</div>';
           }).join('') + '</div>';
 
         // החלטות מרכזיות
-        html += '<div class="space-y-1.5"><div class="flex justify-between items-center border-b border-slate-300 pb-1"><span class="text-sm font-black text-slate-900">החלטות עיקריות</span><button type="button" id="ed-add-dec" class="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-lg">+ החלטה</button></div>' +
+        html += '<div class="space-y-1.5"><div class="flex justify-between items-center border-b border-slate-300 pb-1"><span class="text-sm font-black text-slate-900">החלטות עיקריות</span>' + (canEditMtg ? '<button type="button" id="ed-add-dec" class="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-lg">+ החלטה</button>' : '') + '</div>' +
           (d.decisions || []).map(function(dec, i) {
-            return '<div class="flex gap-1.5 items-center"><span class="text-xs font-black text-slate-400">' + (i + 1) + '.</span><input data-dec="' + i + '" type="text" value="' + esc(dec) + '" class="flex-1 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5"><button type="button" data-del-dec="' + i + '" class="text-rose-500 text-xs px-1">✕</button></div>';
+            return '<div class="flex gap-1.5 items-center"><span class="text-xs font-black text-slate-400">' + (i + 1) + '.</span><input data-dec="' + i + '" type="text"' + roAttr + ' value="' + esc(dec) + '" class="flex-1 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">' + (canEditMtg ? '<button type="button" data-del-dec="' + i + '" class="text-rose-500 text-xs px-1">✕</button>' : '') + '</div>';
           }).join('') + '</div>';
 
         // משימות להמשך + דחיפה ישירה למערכת המשימות
-        html += '<div class="space-y-2"><div class="flex justify-between items-center border-b border-slate-300 pb-1"><span class="text-sm font-black text-slate-900">משימות להמשך (Action Items)</span><button type="button" id="ed-add-act" class="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-lg">+ משימה</button></div>' +
+        html += '<div class="space-y-2"><div class="flex justify-between items-center border-b border-slate-300 pb-1"><span class="text-sm font-black text-slate-900">משימות להמשך (Action Items)</span>' + (canEditMtg ? '<button type="button" id="ed-add-act" class="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-lg">+ משימה</button>' : '') + '</div>' +
           '<div class="space-y-2">' +
           (d.actionItems || []).map(function(a, i) {
             return '<div class="p-2.5 rounded-xl border ' + (a.carriedOver ? 'border-amber-400 bg-amber-50/40' : 'border-slate-200 bg-slate-50/60') + ' space-y-1.5 text-xs">' +
               '<div class="flex flex-wrap gap-1.5 items-center">' +
                 '<span class="font-black text-slate-500">#' + (i + 1) + '</span>' +
                 (a.carriedOver ? '<span class="px-1.5 py-0.5 rounded bg-amber-200 text-amber-950 font-black text-[10px]">ממשיך מקודמת</span>' : '') +
-                '<input data-act-task="' + i + '" type="text" value="' + esc(a.task) + '" placeholder="תיאור המשימה" class="flex-1 min-w-[180px] bg-white border border-slate-200 rounded-lg px-2 py-1 font-bold">' +
-                '<input data-act-owner="' + i + '" type="text" value="' + esc(a.owner) + '" placeholder="אחראי" class="w-28 bg-white border border-slate-200 rounded-lg px-2 py-1">' +
-                '<input data-act-due="' + i + '" type="text" value="' + esc(a.dueDate) + '" placeholder="יעד" class="w-24 bg-white border border-slate-200 rounded-lg px-2 py-1">' +
-                '<button type="button" data-push-task="' + i + '" title="הוסף ישירות למשימות הפרויקט" class="bg-sky-600 hover:bg-sky-500 text-white font-bold px-2 py-1 rounded-lg text-[11px]">+ למשימות</button>' +
-                '<button type="button" data-del-act="' + i + '" class="text-rose-500 font-bold px-1">✕</button>' +
+                '<input data-act-task="' + i + '" type="text"' + roAttr + ' value="' + esc(a.task) + '" placeholder="תיאור המשימה" class="flex-1 min-w-[180px] bg-white border border-slate-200 rounded-lg px-2 py-1 font-bold">' +
+                '<input data-act-owner="' + i + '" type="text"' + roAttr + ' value="' + esc(a.owner) + '" placeholder="אחראי" class="w-28 bg-white border border-slate-200 rounded-lg px-2 py-1">' +
+                '<input data-act-due="' + i + '" type="text"' + roAttr + ' value="' + esc(a.dueDate) + '" placeholder="יעד" class="w-24 bg-white border border-slate-200 rounded-lg px-2 py-1">' +
+                (canEditMtg ? '<button type="button" data-push-task="' + i + '" title="הוסף ישירות למשימות הפרויקט" class="bg-sky-600 hover:bg-sky-500 text-white font-bold px-2 py-1 rounded-lg text-[11px]">+ למשימות</button>' : '') +
+                (canEditMtg ? '<button type="button" data-del-act="' + i + '" class="text-rose-500 font-bold px-1">✕</button>' : '') +
               '</div>' +
-              (!isConcise ? '<input data-act-notes="' + i + '" type="text" value="' + esc(a.notes) + '" placeholder="הערות / תלויות" class="w-full bg-white border border-slate-200 rounded-lg px-2 py-1">' : '') +
+              (!isConcise ? '<input data-act-notes="' + i + '" type="text"' + roAttr + ' value="' + esc(a.notes) + '" placeholder="הערות / תלויות" class="w-full bg-white border border-slate-200 rounded-lg px-2 py-1">' : '') +
             '</div>';
           }).join('') + '</div></div>';
 
@@ -11969,82 +11992,85 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
         if (!isConcise && d.openIssues && d.openIssues.length) {
           html += '<div class="space-y-1"><div class="text-sm font-black text-slate-900 border-b border-slate-300 pb-1">נושאים פתוחים</div>' +
             d.openIssues.map(function(o, i) {
-              return '<input data-open="' + i + '" type="text" value="' + esc(o) + '" class="w-full text-xs bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">';
+              return '<input data-open="' + i + '" type="text"' + roAttr + ' value="' + esc(o) + '" class="w-full text-xs bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">';
             }).join('') + '</div>';
         }
         html += '<div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-200 text-xs">' +
-          '<input id="ed-next-date" type="text" value="' + esc((d.nextMeeting && d.nextMeeting.date) || '') + '" placeholder="מועד ישיבה הבאה" class="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 font-bold">' +
-          '<input id="ed-next-agenda" type="text" value="' + esc((d.nextMeeting && d.nextMeeting.agenda) || '') + '" placeholder="נושאים לישיבה הבאה" class="sm:col-span-2 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">' +
+          '<input id="ed-next-date" type="text"' + roAttr + ' value="' + esc((d.nextMeeting && d.nextMeeting.date) || '') + '" placeholder="מועד ישיבה הבאה" class="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 font-bold">' +
+          '<input id="ed-next-agenda" type="text"' + roAttr + ' value="' + esc((d.nextMeeting && d.nextMeeting.agenda) || '') + '" placeholder="נושאים לישיבה הבאה" class="sm:col-span-2 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">' +
         '</div>';
 
         sheet.innerHTML = html;
 
-        // קישור אירועי עריכה ישירה לאובייקט currentDoc
-        function bindVal(id, fn) { const el = document.getElementById(id); if (el) el.addEventListener('input', function() { fn(el.value); }); }
-        bindVal('ed-title', function(v) { d.title = v; });
-        bindVal('ed-date', function(v) { d.date = v; });
-        bindVal('ed-loc', function(v) { d.location = v; });
-        bindVal('ed-att', function(v) { d.attendees = v; });
-        bindVal('ed-exec', function(v) { d.executiveSummary = v; });
-        bindVal('ed-next-date', function(v) { d.nextMeeting = d.nextMeeting || {}; d.nextMeeting.date = v; });
-        bindVal('ed-next-agenda', function(v) { d.nextMeeting = d.nextMeeting || {}; d.nextMeeting.agenda = v; });
+        // קישור אירועי עריכה ודחיפת משימות רק למנהל / פיקוח
+        if (canEditMtg) {
+          function bindVal(id, fn) { const el = document.getElementById(id); if (el) el.addEventListener('input', function() { fn(el.value); }); }
+          bindVal('ed-title', function(v) { d.title = v; });
+          bindVal('ed-date', function(v) { d.date = v; });
+          bindVal('ed-loc', function(v) { d.location = v; });
+          bindVal('ed-att', function(v) { d.attendees = v; });
+          bindVal('ed-exec', function(v) { d.executiveSummary = v; });
+          bindVal('ed-next-date', function(v) { d.nextMeeting = d.nextMeeting || {}; d.nextMeeting.date = v; });
+          bindVal('ed-next-agenda', function(v) { d.nextMeeting = d.nextMeeting || {}; d.nextMeeting.agenda = v; });
 
-        sheet.querySelectorAll('[data-pf-st]').forEach(function(el) { el.onchange = function() { d.previousFollowUp[el.dataset.pfSt].status = el.value; renderEditor(); }; });
-        sheet.querySelectorAll('[data-pf-note]').forEach(function(el) { el.oninput = function() { d.previousFollowUp[el.dataset.pfNote].note = el.value; }; });
-        sheet.querySelectorAll('[data-tp-title]').forEach(function(el) { el.oninput = function() { d.topics[el.dataset.tpTitle].topic = el.value; }; });
-        sheet.querySelectorAll('[data-tp-sum]').forEach(function(el) { el.oninput = function() { d.topics[el.dataset.tpSum].summary = el.value; }; });
-        sheet.querySelectorAll('[data-tp-det]').forEach(function(el) { el.oninput = function() { d.topics[el.dataset.tpDet].details = el.value; }; });
-        sheet.querySelectorAll('[data-tp-dec]').forEach(function(el) { el.oninput = function() { d.topics[el.dataset.tpDec].decision = el.value; }; });
-        sheet.querySelectorAll('[data-del-tp]').forEach(function(el) { el.onclick = function() { d.topics.splice(Number(el.dataset.delTp), 1); renderEditor(); }; });
-        sheet.querySelectorAll('[data-dec]').forEach(function(el) { el.oninput = function() { d.decisions[el.dataset.dec] = el.value; }; });
-        sheet.querySelectorAll('[data-del-dec]').forEach(function(el) { el.onclick = function() { d.decisions.splice(Number(el.dataset.delDec), 1); renderEditor(); }; });
-        sheet.querySelectorAll('[data-act-task]').forEach(function(el) { el.oninput = function() { d.actionItems[el.dataset.actTask].task = el.value; }; });
-        sheet.querySelectorAll('[data-act-owner]').forEach(function(el) { el.oninput = function() { d.actionItems[el.dataset.actOwner].owner = el.value; }; });
-        sheet.querySelectorAll('[data-act-due]').forEach(function(el) { el.oninput = function() { d.actionItems[el.dataset.actDue].dueDate = el.value; }; });
-        sheet.querySelectorAll('[data-act-notes]').forEach(function(el) { el.oninput = function() { d.actionItems[el.dataset.actNotes].notes = el.value; }; });
-        sheet.querySelectorAll('[data-del-act]').forEach(function(el) { el.onclick = function() { d.actionItems.splice(Number(el.dataset.delAct), 1); renderEditor(); }; });
-        sheet.querySelectorAll('[data-open]').forEach(function(el) { el.oninput = function() { d.openIssues[el.dataset.open] = el.value; }; });
+          sheet.querySelectorAll('[data-pf-st]').forEach(function(el) { el.onchange = function() { d.previousFollowUp[el.dataset.pfSt].status = el.value; renderEditor(); }; });
+          sheet.querySelectorAll('[data-pf-note]').forEach(function(el) { el.oninput = function() { d.previousFollowUp[el.dataset.pfNote].note = el.value; }; });
+          sheet.querySelectorAll('[data-tp-title]').forEach(function(el) { el.oninput = function() { d.topics[el.dataset.tpTitle].topic = el.value; }; });
+          sheet.querySelectorAll('[data-tp-sum]').forEach(function(el) { el.oninput = function() { d.topics[el.dataset.tpSum].summary = el.value; }; });
+          sheet.querySelectorAll('[data-tp-det]').forEach(function(el) { el.oninput = function() { d.topics[el.dataset.tpDet].details = el.value; }; });
+          sheet.querySelectorAll('[data-tp-dec]').forEach(function(el) { el.oninput = function() { d.topics[el.dataset.tpDec].decision = el.value; }; });
+          sheet.querySelectorAll('[data-del-tp]').forEach(function(el) { el.onclick = function() { d.topics.splice(Number(el.dataset.delTp), 1); renderEditor(); }; });
+          sheet.querySelectorAll('[data-dec]').forEach(function(el) { el.oninput = function() { d.decisions[el.dataset.dec] = el.value; }; });
+          sheet.querySelectorAll('[data-del-dec]').forEach(function(el) { el.onclick = function() { d.decisions.splice(Number(el.dataset.delDec), 1); renderEditor(); }; });
+          sheet.querySelectorAll('[data-act-task]').forEach(function(el) { el.oninput = function() { d.actionItems[el.dataset.actTask].task = el.value; }; });
+          sheet.querySelectorAll('[data-act-owner]').forEach(function(el) { el.oninput = function() { d.actionItems[el.dataset.actOwner].owner = el.value; }; });
+          sheet.querySelectorAll('[data-act-due]').forEach(function(el) { el.oninput = function() { d.actionItems[el.dataset.actDue].dueDate = el.value; }; });
+          sheet.querySelectorAll('[data-act-notes]').forEach(function(el) { el.oninput = function() { d.actionItems[el.dataset.actNotes].notes = el.value; }; });
+          sheet.querySelectorAll('[data-del-act]').forEach(function(el) { el.onclick = function() { d.actionItems.splice(Number(el.dataset.delAct), 1); renderEditor(); }; });
+          sheet.querySelectorAll('[data-open]').forEach(function(el) { el.oninput = function() { d.openIssues[el.dataset.open] = el.value; }; });
 
-        // דחיפת משימה ישירות לטבלת הרג'קטים/משימות של הפרויקט
-        sheet.querySelectorAll('[data-push-task]').forEach(function(btn) {
-          btn.onclick = function() {
-            const a = d.actionItems[Number(btn.dataset.pushTask)];
-            if (!a || !a.task) return;
-            const targetProj = getProj();
-            if (!confirm('להוסיף את המשימה "' + a.task + '" לגיליון של פרויקט "' + targetProj + '"?')) return;
-            const payload = {
-              house: 'כללי',
-              subject: 'סיכום ישיבה',
-              notes: a.task + (a.dueDate ? (' | יעד: ' + a.dueDate) : '') + (a.notes ? (' | ' + a.notes) : ''),
-              assignee: a.owner || '',
-              status: 'לביצוע',
-              supervision: 'ממתין לביצוע',
-              photoData: '',
-              locationCoords: ''
-            };
-            btn.disabled = true;
-            gas('addNewTask', targetProj, payload, localStorage.getItem('baram_session_token') || '').then(function(res) {
-              if (res && res.success) {
-                btn.textContent = '✓ נוסף';
-                btn.className = 'bg-emerald-600 text-white font-bold px-2 py-1 rounded-lg text-[11px]';
-                toast('המשימה נוספה לגיליון "' + targetProj + '"!', 'ok');
-              } else {
+          // דחיפת משימה ישירות לטבלת הרג'קטים/משימות של הפרויקט
+          sheet.querySelectorAll('[data-push-task]').forEach(function(btn) {
+            btn.onclick = function() {
+              if (!canEditMeetings()) return;
+              const a = d.actionItems[Number(btn.dataset.pushTask)];
+              if (!a || !a.task) return;
+              const targetProj = getProj();
+              if (!confirm('להוסיף את המשימה "' + a.task + '" לגיליון של פרויקט "' + targetProj + '"?')) return;
+              const payload = {
+                house: 'כללי',
+                subject: 'סיכום ישיבה',
+                notes: a.task + (a.dueDate ? (' | יעד: ' + a.dueDate) : '') + (a.notes ? (' | ' + a.notes) : ''),
+                assignee: a.owner || '',
+                status: 'לביצוע',
+                supervision: 'ממתין לביצוע',
+                photoData: '',
+                locationCoords: ''
+              };
+              btn.disabled = true;
+              gas('addNewTask', targetProj, payload, getMtgToken()).then(function(res) {
+                if (res && res.success) {
+                  btn.textContent = '✓ נוסף';
+                  btn.className = 'bg-emerald-600 text-white font-bold px-2 py-1 rounded-lg text-[11px]';
+                  toast('המשימה נוספה לגיליון "' + targetProj + '"!', 'ok');
+                } else {
+                  btn.disabled = false;
+                  toast('הוספת המשימה לא אושרה (בדוק ששם הפרויקט קיים כגיליון).', 'warn');
+                }
+              }).catch(function(e) {
                 btn.disabled = false;
-                toast('הוספת המשימה לא אושרה (בדוק ששם הפרויקט קיים כגיליון).', 'warn');
-              }
-            }).catch(function(e) {
-              btn.disabled = false;
-              toast('שגיאה בדחיפת משימה: ' + e.message, 'err');
-            });
-          };
-        });
+                toast('שגיאה בדחיפת משימה: ' + e.message, 'err');
+              });
+            };
+          });
 
-        const addTp = document.getElementById('ed-add-topic');
-        if (addTp) addTp.onclick = function() { d.topics.push({ topic: '', summary: '', details: '', decision: '' }); renderEditor(); };
-        const addDec = document.getElementById('ed-add-dec');
-        if (addDec) addDec.onclick = function() { d.decisions.push(''); renderEditor(); };
-        const addAct = document.getElementById('ed-add-act');
-        if (addAct) addAct.onclick = function() { d.actionItems.push({ task: '', owner: '', dueDate: '', carriedOver: false, notes: '' }); renderEditor(); };
+          const addTp = document.getElementById('ed-add-topic');
+          if (addTp) addTp.onclick = function() { d.topics.push({ topic: '', summary: '', details: '', decision: '' }); renderEditor(); };
+          const addDec = document.getElementById('ed-add-dec');
+          if (addDec) addDec.onclick = function() { d.decisions.push(''); renderEditor(); };
+          const addAct = document.getElementById('ed-add-act');
+          if (addAct) addAct.onclick = function() { d.actionItems.push({ task: '', owner: '', dueDate: '', carriedOver: false, notes: '' }); renderEditor(); };
+        }
       }
 
       // בניית HTML נקי ל-A4 PDF (טבלאות תקניות ל-RTL ללא flex שנשבר ב-Drive PDF)
@@ -12116,16 +12142,18 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
       }
 
       async function uploadAudioSmart(blob, mime, fileName, setStatus) {
+        if (!canEditMeetings()) throw new Error('העלאת הקלטות מותרת למנהל או פיקוח בלבד.');
+        const token = getMtgToken();
         // קובץ קטן (עד 3.5MB): ישר דרך Apps Script
         if (blob.size <= 3.5 * 1024 * 1024) {
           setStatus('מעלה הקלטה ל-AI...');
           const b64 = await blobToB64(blob);
-          return [await gas('mtgUploadAudioBase64', b64, mime, fileName)];
+          return [await gas('mtgUploadAudioBase64', b64, mime, fileName, token)];
         }
         // קובץ גדול: העלאה בינארית ישירה לכתובת חתומה מ-Apps Script (אפס ניפוח Base64)
         setStatus('מעלה הקלטה גדולה ישירות לשרת ה-AI...');
         try {
-          const start = await gas('mtgStartGeminiUpload', fileName, mime, blob.size);
+          const start = await gas('mtgStartGeminiUpload', fileName, mime, blob.size, token);
           const upRes = await fetch(start.uploadUrl, {
             method: 'POST',
             headers: { 'X-Goog-Upload-Offset': '0', 'X-Goog-Upload-Command': 'upload, finalize' },
@@ -12171,24 +12199,58 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
             dv.setInt16(off, v < 0 ? v * 0x8000 : v * 0x7fff, true);
           }
           const b64 = await blobToB64(new Blob([wavBuf], { type: 'audio/wav' }));
-          uploaded.push(await gas('mtgUploadAudioBase64', b64, 'audio/wav', 'part_' + (p + 1) + '.wav'));
+          uploaded.push(await gas('mtgUploadAudioBase64', b64, 'audio/wav', 'part_' + (p + 1) + '.wav', token));
         }
         return uploaded;
       }
 
       // אתחול אירועים
       function initEvents() {
+        let currentTab = 'rec';
+
         function switchTab(t) {
+          if (!canEditMeetings() && t === 'rec') t = 'arch';
+          currentTab = t;
           ['rec', 'doc', 'arch'].forEach(function(k) {
             document.getElementById('bmtg-tab-' + k).classList.toggle('hidden', k !== t);
           });
+          const canEdit = canEditMeetings();
           document.querySelectorAll('.bmtg-tab').forEach(function(b) {
             const on = b.dataset.tab === t;
-            b.className = 'bmtg-tab py-3 border-b-4 ' + (on ? 'border-amber-500 text-slate-900' : 'border-transparent text-slate-500');
+            const hideRec = !canEdit && b.dataset.tab === 'rec';
+            b.className = 'bmtg-tab py-3 border-b-4 ' + (on ? 'border-amber-500 text-slate-900' : 'border-transparent text-slate-500') + (hideRec ? ' hidden' : '');
           });
           if (t === 'doc') renderEditor();
           if (t === 'arch') renderArchive();
         }
+
+        function applyMtgRoleUi(forceArchForViewer) {
+          const canEdit = canEditMeetings();
+          const recTabBtn = document.querySelector('.bmtg-tab[data-tab="rec"]');
+          if (recTabBtn) recTabBtn.classList.toggle('hidden', !canEdit);
+          const saveBtn = document.getElementById('bmtg-save-btn');
+          if (saveBtn) saveBtn.classList.toggle('hidden', !canEdit);
+          const projSel = document.getElementById('bmtg-proj-select');
+          if (projSel) projSel.disabled = !canEdit;
+          const recovBar = document.getElementById('bmtg-recover-bar');
+          if (!canEdit && recovBar) recovBar.classList.add('hidden');
+          const rootLink = document.getElementById('bmtg-root-link');
+          if (rootLink) {
+            if (canEdit && rootFolderUrl) {
+              rootLink.href = rootFolderUrl;
+              rootLink.classList.remove('hidden');
+            } else {
+              rootLink.classList.add('hidden');
+            }
+          }
+          if (!canEdit && (forceArchForViewer || currentTab === 'rec')) {
+            switchTab('arch');
+          } else if (currentTab === 'doc') {
+            renderEditor();
+          }
+          renderArchive();
+        }
+
         document.querySelectorAll('.bmtg-tab').forEach(function(b) { b.onclick = function() { switchTab(b.dataset.tab); }; });
 
         document.getElementById('bmtg-close').onclick = function() {
@@ -12198,6 +12260,7 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
         };
 
         document.getElementById('bmtg-proj-select').onchange = function(e) {
+          if (!canEditMeetings()) return;
           if (e.target.value === '__NEW__') {
             const name = (prompt('שם הפרויקט החדש:') || '').trim();
             if (name) { knownProjects.add(name); syncProjectDropdowns(name); }
@@ -12218,6 +12281,7 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
         }
 
         document.getElementById('bmtg-rec-btn').onclick = async function() {
+          if (!canEditMeetings()) { toast('הקלטת ישיבות מותרת למנהל או פיקוח בלבד.', 'err'); return; }
           const btn = this;
           if (isRec) {
             isRec = false;
@@ -12254,6 +12318,7 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
         };
 
         document.getElementById('bmtg-file-in').onchange = function(e) {
+          if (!canEditMeetings()) { e.target.value = ''; return; }
           const f = e.target.files[0];
           if (f) setAudio(f, f.name, f.type || 'audio/mp4');
           e.target.value = '';
@@ -12265,7 +12330,7 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
         };
 
         readDb().then(function(list) {
-          if (list.length) {
+          if (canEditMeetings() && list.length) {
             document.getElementById('bmtg-recover-bar').classList.remove('hidden');
             document.getElementById('bmtg-recover-yes').onclick = function() {
               const m = list[0].m || 'audio/webm';
@@ -12280,6 +12345,7 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
 
         // הפקת סיכום AI
         document.getElementById('bmtg-run-ai').onclick = async function() {
+          if (!canEditMeetings()) { toast('הפקת סיכומים מותרת למנהל או פיקוח בלבד.', 'err'); return; }
           const rawNotes = document.getElementById('bmtg-raw-notes').value.trim();
           if (!activeBlob && !rawNotes) { toast('הקלט, העלה קובץ אודיו או כתוב הערות קודם.', 'warn'); return; }
           const btn = this, prog = document.getElementById('bmtg-progress');
@@ -12295,7 +12361,7 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
               files: files,
               rawNotes: rawNotes,
               hint: document.getElementById('bmtg-hint').value.trim()
-            });
+            }, getMtgToken());
             editingId = null;
             currentDoc = res.summary || currentDoc;
             clearDb();
@@ -12314,6 +12380,7 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
 
         // שמירה ב-Sheets + PDF בתיקיית הפרויקט ב-Drive
         document.getElementById('bmtg-save-btn').onclick = async function() {
+          if (!canEditMeetings()) { toast('שמירת סיכומים מותרת למנהל או פיקוח בלבד.', 'err'); return; }
           const btn = this;
           btn.disabled = true;
           toast('שומר PDF בתיקיית "' + getProj() + '" ב-Drive...', 'info');
@@ -12324,7 +12391,7 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
               mode: viewMode,
               data: currentDoc,
               pdfHtml: '<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="UTF-8"></head><body>' + buildPdfHtml(viewMode) + '</body></html>'
-            });
+            }, getMtgToken());
             const rec = res.record;
             editingId = rec.id;
             const idx = meetingsList.findIndex(function(x) { return x.id === rec.id; });
@@ -12383,8 +12450,7 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
         // ארכיון
         function renderArchive() {
           const listEl = document.getElementById('bmtg-arch-list');
-          const role = (typeof currentUser !== 'undefined' && currentUser && currentUser.role) ? String(currentUser.role).trim() : '';
-          const canDeleteMtg = (role === 'מנהל' || role === 'פיקוח');
+          const canEditMtg = canEditMeetings();
           const q = searchQ.toLowerCase();
           const filtered = meetingsList.filter(function(m) {
             if (filterProj !== '__ALL__' && m.project !== filterProj) return false;
@@ -12407,11 +12473,11 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
                 '</div>' +
               '</div>' +
               '<div class="flex flex-wrap gap-1.5 pt-2 border-t border-slate-100 text-xs">' +
-                '<button type="button" data-open-id="' + esc(m.id) + '" class="flex-1 bg-slate-900 text-white font-bold py-1.5 px-2.5 rounded-lg">פתח</button>' +
+                '<button type="button" data-open-id="' + esc(m.id) + '" class="flex-1 bg-slate-900 text-white font-bold py-1.5 px-2.5 rounded-lg">' + (canEditMtg ? 'פתח' : 'צפה') + '</button>' +
                 (m.pdfDetailedUrl ? '<a href="' + esc(m.pdfDetailedUrl) + '" target="_blank" rel="noopener" class="bg-amber-100 text-amber-900 font-bold py-1.5 px-2.5 rounded-lg">PDF מפורט</a>' : '') +
                 (m.pdfConciseUrl ? '<a href="' + esc(m.pdfConciseUrl) + '" target="_blank" rel="noopener" class="bg-sky-100 text-sky-900 font-bold py-1.5 px-2.5 rounded-lg">PDF מצומצם</a>' : '') +
                 (m.folderUrl ? '<a href="' + esc(m.folderUrl) + '" target="_blank" rel="noopener" class="bg-slate-100 text-slate-800 font-bold py-1.5 px-2.5 rounded-lg">תיקייה</a>' : '') +
-                (canDeleteMtg ? '<button type="button" data-del-id="' + esc(m.id) + '" class="bg-rose-50 text-rose-700 font-bold py-1.5 px-2.5 rounded-lg">מחק</button>' : '') +
+                (canEditMtg ? '<button type="button" data-del-id="' + esc(m.id) + '" class="bg-rose-50 text-rose-700 font-bold py-1.5 px-2.5 rounded-lg">מחק</button>' : '') +
               '</div>' +
             '</div>';
           }).join('');
@@ -12428,16 +12494,15 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
           });
           listEl.querySelectorAll('[data-del-id]').forEach(function(b) {
             b.onclick = async function() {
-              if (!canDeleteMtg) {
+              if (!canEditMeetings()) {
                 toast('מחיקת סיכומים מותרת למנהל או פיקוח בלבד.', 'err');
                 return;
               }
               if (!confirm('למחוק את הסיכום ואת קבצי ה-PDF שלו ב-Drive?')) return;
               const delId = b.dataset.delId;
-              const token = localStorage.getItem('baram_session_token') || '';
               b.disabled = true;
               try {
-                await gas('mtgDeleteMeeting', delId, token);
+                await gas('mtgDeleteMeeting', delId, getMtgToken());
                 meetingsList = meetingsList.filter(function(x) { return x.id !== delId; });
                 if (editingId === delId) {
                   editingId = null;
@@ -12470,9 +12535,14 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
             projectFolders = res.folders || {};
             rootFolderUrl = res.rootFolderUrl || '';
             (res.projects || []).forEach(function(p) { knownProjects.add(p); });
-            if (rootFolderUrl) {
-              const rl = document.getElementById('bmtg-root-link');
-              rl.href = rootFolderUrl; rl.classList.remove('hidden');
+            const rl = document.getElementById('bmtg-root-link');
+            if (rl) {
+              if (rootFolderUrl && canEditMeetings()) {
+                rl.href = rootFolderUrl;
+                rl.classList.remove('hidden');
+              } else {
+                rl.classList.add('hidden');
+              }
             }
             document.getElementById('bmtg-cnt').textContent = meetingsList.length;
             syncProjectDropdowns();
@@ -12482,7 +12552,10 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
             if (notify) toast(e.message, 'err');
           }
         }
+
+        window.__bmtgApplyRole = applyMtgRoleUi;
         window.__bmtgReload = loadArchive;
+        applyMtgRoleUi(true);
         loadArchive(false);
       }
 
@@ -12497,6 +12570,7 @@ function openSchedulePdfWindow(schedData, selectedHousesUpper, mode) {
           initialized = true;
         } else {
           syncProjectDropdowns();
+          if (window.__bmtgApplyRole) window.__bmtgApplyRole(false);
           if (window.__bmtgReload) window.__bmtgReload(false);
         }
       };
